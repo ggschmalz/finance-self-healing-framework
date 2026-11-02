@@ -18,3 +18,9 @@ dist/
 test-results/
 playwright-report/
 blob-report/
+
+# Telemetry logs and backup matrix files
+logs/
+*-MATRIX.*
+-MATRIX.*
+*.tmp

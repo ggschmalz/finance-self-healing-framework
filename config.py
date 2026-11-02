@@ -16,6 +16,28 @@ TEST_RESULTS_JSON = PLAYWRIGHT_REPORT_DIR / "test-results.json"
 PAGES_DIR = AUTOMATION_DIR / "pages"
 TESTS_DIR = AUTOMATION_DIR / "tests"
 
+# Logs Directory for Execution Telemetry
+import tempfile
+
+DEFAULT_LOGS_DIR = FRAMEWORK_DIR / "logs"
+try:
+    DEFAULT_LOGS_DIR.mkdir(parents=True, exist_ok=True)
+    probe_file = DEFAULT_LOGS_DIR / ".probe"
+    probe_file.write_text("ok", encoding="utf-8")
+    probe_file.unlink()
+    LOGS_DIR = DEFAULT_LOGS_DIR
+except Exception:
+    LOGS_DIR = Path(tempfile.gettempdir()) / "finance_self_healing_logs"
+    LOGS_DIR.mkdir(parents=True, exist_ok=True)
+
+# Product & Ground Truth Specifications Paths (Base da Verdade)
+DEFAULT_PRODUCT_DIR = BASE_DIR / "finance-app-product"
+PRODUCT_DIR = Path(os.getenv("PRODUCT_DIR", str(DEFAULT_PRODUCT_DIR)))
+TRACEABILITY_MATRIX_PATH = PRODUCT_DIR / "traceability_matrix.json"
+REQUIREMENTS_DIR = PRODUCT_DIR / "requirements"
+SPECIFICATIONS_DIR = PRODUCT_DIR / "specifications"
+SYSTEM_UNDER_TEST_DIR = PRODUCT_DIR / "system-under-test"
+
 # LLM Configuration (Agnostic Multi-Provider Support)
 # Supported providers: 'gemini', 'openai', 'claude', 'copilot' (or 'github'), 'custom'
 LLM_PROVIDER = os.getenv("LLM_PROVIDER", "gemini").lower()
@@ -51,5 +73,6 @@ MODEL_NAME = os.getenv(
 
 # Self-Healing loop parameters
 MAX_HEALING_ATTEMPTS = int(os.getenv("MAX_HEALING_ATTEMPTS", "2"))
+MIN_HEALING_CONFIDENCE = float(os.getenv("MIN_HEALING_CONFIDENCE", "0.70"))
 AUTO_CREATE_PR = os.getenv("AUTO_CREATE_PR", "true").lower() in ("true", "1", "yes")
 GITHUB_TOKEN = os.getenv("GITHUB_TOKEN", "")
