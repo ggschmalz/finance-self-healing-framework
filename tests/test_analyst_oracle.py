@@ -33,7 +33,14 @@ class TestAnalystOracle(unittest.TestCase):
         self.analyst = AnalystAgent(provider=self.mock_provider)
 
     def test_load_ground_truth_for_all_specs(self):
-        specs = ["auth.spec.ts", "transactions.spec.ts", "dashboard.spec.ts", "settings.spec.ts", "users.spec.ts"]
+        specs = [
+            "auth.spec.ts",
+            "transactions.spec.ts",
+            "dashboard.spec.ts",
+            "settings.spec.ts",
+            "users.spec.ts",
+            "credit_cards.spec.ts",
+        ]
         for spec in specs:
             gt = self.analyst._get_ground_truth(f"tests/{spec}", f"Teste em {spec}")
             self.assertIsNotNone(gt["spec_key"], f"Spec {spec} não foi localizada na matriz.")

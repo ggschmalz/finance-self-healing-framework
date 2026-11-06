@@ -7,7 +7,7 @@ from typing import Optional
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from config import BASE_DIR
+from config import BASE_DIR, AUTOMATION_DIR
 
 
 class GitManager:
@@ -17,16 +17,24 @@ class GitManager:
     commitar modificações e abrir Pull Requests com telemetria detalhada.
     """
 
-    def __init__(self, repo_dir=BASE_DIR):
-        self.repo_dir = repo_dir
+    def __init__(self, repo_dir=None):
+        if repo_dir is not None:
+            self.repo_dir = repo_dir
+        elif (AUTOMATION_DIR / ".git").exists():
+            self.repo_dir = AUTOMATION_DIR
+        else:
+            self.repo_dir = BASE_DIR
 
     def run_cmd(self, cmd: list) -> subprocess.CompletedProcess:
+        use_shell = (sys.platform == "win32")
         return subprocess.run(
             cmd,
             cwd=str(self.repo_dir),
             capture_output=True,
             text=True,
-            shell=True
+            encoding="utf-8",
+            errors="replace",
+            shell=use_shell
         )
 
     def is_git_repository(self) -> bool:

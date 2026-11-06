@@ -66,10 +66,10 @@ class SelfHealingOrchestrator:
         initial_result = self.test_runner.run_tests(test_filter=test_filter)
 
         if initial_result.passed:
-            print("\n✅ [Orchestrator] Todos os testes passaram! Nenhuma intervenção necessária.")
+            print(f"\n✅ [Orchestrator] Todos os {initial_result.total_tests} testes passaram! Nenhuma intervenção necessária.")
             self.execution_duration_sec = time.time() - self.execution_start_time
             self._save_execution_logs(passed=True, total_tests=initial_result.total_tests, failures=[])
-            self._write_github_step_summary(passed=True, failures=[])
+            self._write_github_step_summary(passed=True, failures=[], total_tests=initial_result.total_tests)
             return True
 
         print(f"\n⚠️ [Orchestrator] {len(initial_result.failures)} teste(s) falharam.")
@@ -95,7 +95,7 @@ class SelfHealingOrchestrator:
 
         self._print_execution_summary(pipeline_passed)
         self._save_execution_logs(passed=pipeline_passed, total_tests=initial_result.total_tests, failures=initial_result.failures)
-        self._write_github_step_summary(passed=pipeline_passed, failures=initial_result.failures)
+        self._write_github_step_summary(passed=pipeline_passed, failures=initial_result.failures, total_tests=initial_result.total_tests)
 
         return pipeline_passed
 
@@ -281,6 +281,7 @@ class SelfHealingOrchestrator:
             "status": "PASSED" if passed else "FAILED",
             "provider": self.provider.get_info(),
             "summary": {
+                "total_tests_executed": total_tests,
                 "total_failures_detected": len(failures),
                 "healed_count": len(self.healed_tests),
                 "system_bugs_count": len(self.system_bugs),
@@ -340,7 +341,7 @@ class SelfHealingOrchestrator:
         except Exception as e:
             print(f"⚠️ [Orchestrator] Falha ao salvar logs em disco: {e}")
 
-    def _write_github_step_summary(self, passed: bool, failures: List[TestFailure]):
+    def _write_github_step_summary(self, passed: bool, failures: List[TestFailure], total_tests: int = 0):
         summary_file = os.getenv("GITHUB_STEP_SUMMARY")
         if not summary_file:
             return
@@ -352,9 +353,9 @@ class SelfHealingOrchestrator:
                 f.write(f"### Status da Pipeline: {status_badge}\n\n")
                 f.write(f"⏱️ **Duração da Análise e Execução:** `{self.execution_duration_sec:.2f}s` | 🤖 **Provedor:** `{self.provider.get_info()['provider']} ({self.provider.get_info()['model']})`\n\n")
 
-                f.write("| Total Falhas | Scripts Curados | Bugs de Produto | Scripts Pendentes |\n")
-                f.write("| :---: | :---: | :---: | :---: |\n")
-                f.write(f"| {len(failures)} | {len(self.healed_tests)} | {len(self.system_bugs)} | {len(self.unresolved_scripts)} |\n\n")
+                f.write("| Total Testes | Total Falhas | Scripts Curados | Bugs de Produto | Scripts Pendentes |\n")
+                f.write("| :---: | :---: | :---: | :---: | :---: |\n")
+                f.write(f"| {total_tests} | {len(failures)} | {len(self.healed_tests)} | {len(self.system_bugs)} | {len(self.unresolved_scripts)} |\n\n")
 
                 if self.system_bugs:
                     f.write("> [!CAUTION]\n")

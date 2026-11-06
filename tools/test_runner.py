@@ -42,21 +42,37 @@ class PlaywrightTestRunner:
         Executes Playwright tests and parses results from JSON report.
         """
         cmd = ["npx", "playwright", "test"]
-        if test_filter:
-            cmd.append(test_filter)
+        if test_filter and test_filter.strip():
+            cmd.append(test_filter.strip())
 
-        # On Windows, npx might be a cmd script
-        use_shell = True
+        # Remove stale JSON report before running so we never parse outdated results
+        if TEST_RESULTS_JSON.exists():
+            try:
+                TEST_RESULTS_JSON.unlink()
+            except Exception:
+                pass
+
+        # On Windows, npx is a .cmd script requiring shell=True.
+        # On Linux/macOS (POSIX), shell=True with a list only executes cmd[0] ("npx"),
+        # ignoring "playwright" and "test". Thus shell must be False on POSIX.
+        use_shell = (sys.platform == "win32")
 
         result = subprocess.run(
             cmd,
             cwd=str(self.working_dir),
             capture_output=True,
             text=True,
+            encoding="utf-8",
+            errors="replace",
             shell=use_shell
         )
 
-        failures = self._parse_json_results()
+        if result.stdout:
+            print(result.stdout)
+        if result.stderr:
+            print(result.stderr, file=sys.stderr)
+
+        failures, total_tests, passed_tests, failed_tests = self._parse_json_results()
 
         # If json file couldn't be parsed or has 0 failures but exit code != 0
         if result.returncode != 0 and not failures:
@@ -67,34 +83,51 @@ class PlaywrightTestRunner:
                     stack_trace=result.stderr
                 )
             )
+            failed_tests = len(failures)
+            if total_tests == 0:
+                total_tests = failed_tests
 
-        passed = (result.returncode == 0)
+        passed = (result.returncode == 0) and (len(failures) == 0)
+        if passed and total_tests == 0:
+            total_tests = 1
+            passed_tests = 1
 
         return TestRunResult(
             passed=passed,
-            total_tests=len(failures) if not passed else 1,
-            failed_tests=len(failures),
+            total_tests=total_tests,
+            passed_tests=passed_tests,
+            failed_tests=failed_tests,
             failures=failures,
             raw_stdout=result.stdout,
             raw_stderr=result.stderr
         )
 
-    def _parse_json_results(self) -> List[TestFailure]:
+    def _parse_json_results(self) -> tuple[List[TestFailure], int, int, int]:
         if not TEST_RESULTS_JSON.exists():
-            return []
+            return [], 0, 0, 0
 
         try:
             with open(TEST_RESULTS_JSON, "r", encoding="utf-8") as f:
                 data = json.load(f)
         except Exception:
-            return []
+            return [], 0, 0, 0
 
         failures: List[TestFailure] = []
 
         suites = data.get("suites", [])
         self._extract_failures_from_suites(suites, failures)
 
-        return failures
+        stats = data.get("stats", {})
+        expected = int(stats.get("expected", 0))
+        unexpected = int(stats.get("unexpected", 0))
+        flaky = int(stats.get("flaky", 0))
+        total_tests = expected + unexpected + flaky
+        if total_tests == 0 and failures:
+            total_tests = len(failures)
+        passed_tests = expected + flaky
+        failed_tests = len(failures) if failures else unexpected
+
+        return failures, total_tests, passed_tests, failed_tests
 
     def _extract_failures_from_suites(self, suites: List[Dict[str, Any]], failures: List[TestFailure]):
         for suite in suites:
