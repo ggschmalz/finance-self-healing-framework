@@ -87,10 +87,22 @@ class PlaywrightTestRunner:
             if total_tests == 0:
                 total_tests = failed_tests
 
-        passed = (result.returncode == 0) and (len(failures) == 0)
-        if passed and total_tests == 0:
+        # Guard rail: If 0 tests were executed/discovered, fail explicitly rather than false-positive passing
+        if total_tests == 0 and not failures:
+            failures.append(
+                TestFailure(
+                    title="Zero Tests Executed",
+                    error_message=(
+                        f"Nenhum teste foi localizado ou executado pelo Playwright com o filtro: '{test_filter or 'todos'}'. "
+                        "Verifique se o nome do arquivo, diretório ou padrão de teste está correto."
+                    ),
+                    stack_trace=result.stderr or result.stdout
+                )
+            )
             total_tests = 1
-            passed_tests = 1
+            failed_tests = 1
+
+        passed = (result.returncode == 0) and (len(failures) == 0) and (total_tests > 0)
 
         return TestRunResult(
             passed=passed,

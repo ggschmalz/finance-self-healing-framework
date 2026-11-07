@@ -37,7 +37,8 @@ def main():
         provider_name=args.provider,
         model=args.model
     )
-    success = orchestrator.run_pipeline(test_filter=args.test)
+    test_filter = args.test.strip() if args.test and args.test.strip() else None
+    success = orchestrator.run_pipeline(test_filter=test_filter)
 
     if not success:
         sys.exit(1)
