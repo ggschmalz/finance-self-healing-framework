@@ -55,7 +55,7 @@ COPILOT_BASE_URL = os.getenv("COPILOT_BASE_URL") or os.getenv("GITHUB_MODELS_BAS
 # Default model resolution based on provider
 def get_default_model(provider: str) -> str:
     defaults = {
-        "gemini": "gemini-1.5-pro",
+        "gemini": "gemini-3.1-flash-lite",
         "openai": "gpt-4o",
         "claude": "claude-3-5-sonnet-20241022",
         "anthropic": "claude-3-5-sonnet-20241022",

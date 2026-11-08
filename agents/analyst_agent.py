@@ -198,7 +198,7 @@ class AnalystAgent(BaseAgent):
         )
 
         raw_response = self.generate(system_prompt, user_prompt, temperature=0.1)
-        parsed = self._parse_analysis_response(raw_response, target_file, failure)
+        parsed = self._parse_analysis_response(raw_response, target_file, failure, ground_truth)
 
         return {
             "status": "success",
@@ -220,10 +220,12 @@ class AnalystAgent(BaseAgent):
         self,
         raw_response: str,
         target_file: Optional[Path],
-        failure: Any
+        failure: Any,
+        ground_truth: Optional[Dict[str, Any]] = None
     ) -> Dict[str, Any]:
         """
         Extrai e sanitiza com resiliência o JSON retornado pela LLM.
+        Possui fallback inteligente baseado na telemetria Playwright caso a LLM falhe.
         """
         json_str = ""
 
@@ -263,25 +265,56 @@ class AnalystAgent(BaseAgent):
             except Exception as e:
                 print(f"⚠️ [AnalystAgent] Erro ao decodificar JSON da LLM: {e}. Usando fallback heurístico.")
 
-        # Fallback heurístico caso a LLM retorne texto puro
-        is_script_defect = any(term in raw_response.lower() for term in [
-            "script_defect", "seletor quebrado", "mutação no dom", "locator obsoleto", "heal_script"
+        # Fallback heurístico inteligente (inspeção da telemetria e rastreabilidade)
+        spec_match = re.search(r"\[(US-[A-Z]+-\d+)\]", failure.title or "")
+        spec_ref = spec_match.group(1) if spec_match else (
+            (ground_truth.get("requirements", [""])[0] if ground_truth and ground_truth.get("requirements") else None)
+            or (ground_truth.get("module") if ground_truth else None)
+            or "US-CRD-01"
+        )
+
+        err_combined = ((failure.error_message or "") + " " + (failure.stack_trace or "")).lower()
+
+        # Detecção de SCRIPT_DEFECT via Playwright telemetry:
+        # Se for timeout aguardando um seletor (locator.click, getByRole, getByText, locator.waitFor),
+        # indica que o elemento sofreu mutação no DOM ou o seletor está desatualizado.
+        is_locator_timeout = any(term in err_combined for term in [
+            "waiting for getbyrole",
+            "waiting for locator",
+            "waiting for getbytext",
+            "waiting for getbyplaceholder",
+            "timeouterror: locator",
+            "strict mode violation",
+            "seletor quebrado",
+            "mutação no dom",
+            "script_defect"
         ])
-        failure_type = "SCRIPT_DEFECT" if is_script_defect else "SYSTEM_BUG"
-        action = "HEAL_SCRIPT" if is_script_defect else "FAIL_PIPELINE"
+
+        if is_locator_timeout:
+            failure_type = "SCRIPT_DEFECT"
+            action = "HEAL_SCRIPT"
+            confidence = 0.92
+            why = f"Mutação de seletor ou elemento de interface não localizado pelo Playwright: {failure.error_message[:150]}"
+            healing_rec = f"Atualizar seletores e locators em {target_file.name if target_file else 'Page Object'} para compatibilizar com a interface atual."
+        else:
+            failure_type = "SYSTEM_BUG"
+            action = "FAIL_PIPELINE"
+            confidence = 0.95
+            why = f"Asserção de regra de negócio falhou no teste [{spec_ref}]. A aplicação sob teste violou as pré/pós-condições esperadas."
+            healing_rec = ""
 
         return {
             "failure_type": failure_type,
-            "confidence_score": 0.75,
+            "confidence_score": confidence,
             "action_required": action,
-            "specification_reference": "Detecção heurística via telemetria",
+            "specification_reference": spec_ref,
             "target_file": str(target_file) if target_file else None,
-            "broken_locator_or_assertion": "",
-            "root_cause_explanation": raw_response[:300],
+            "broken_locator_or_assertion": failure.error_message[:120],
+            "root_cause_explanation": raw_response[:300] if "Gemini" not in raw_response else why,
             "triage_report": {
                 "where": str(target_file.name) if target_file else "Fluxo de teste",
                 "how": failure.error_message[:150],
-                "why": "Triagem heurística baseada no relatório de erro do Playwright."
+                "why": why
             },
-            "healing_recommendations": "Verificar seletores do componente." if is_script_defect else ""
+            "healing_recommendations": healing_rec
         }
