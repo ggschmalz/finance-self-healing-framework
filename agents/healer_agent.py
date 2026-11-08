@@ -29,6 +29,18 @@ class HealerAgent(BaseAgent):
         target_code = context.get("target_code", "")
         analysis = context.get("analysis", "")
 
+        # Fallback: if target_code is missing but target_file is provided, read from disk
+        if target_file and not target_code:
+            from config import AUTOMATION_DIR
+            p = Path(target_file)
+            if not p.is_absolute():
+                p = AUTOMATION_DIR / p
+            if p.exists():
+                try:
+                    target_code = p.read_text(encoding="utf-8")
+                except Exception:
+                    pass
+
         if not target_file or not target_code:
             return {"status": "error", "message": "Arquivo ou código alvo não encontrado."}
 

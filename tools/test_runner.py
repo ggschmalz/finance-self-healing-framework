@@ -45,7 +45,11 @@ class PlaywrightTestRunner:
         if test_filter and test_filter.strip():
             cmd.append(test_filter.strip())
         if test_grep and test_grep.strip():
-            cmd.extend(["-g", test_grep.strip()])
+            # Playwright -g treats the argument as a regular expression.
+            # Metacharacters like '[', ']' (common in test titles like '[US-CRD-01]')
+            # must be escaped to avoid regex SyntaxError in Playwright's RegExp engine.
+            escaped_grep = re.sub(r'([.\+*?^$(){}[\]|])', r'\\\1', test_grep.strip())
+            cmd.extend(["-g", escaped_grep])
 
         # Remove stale JSON report before running so we never parse outdated results
         if TEST_RESULTS_JSON.exists():
@@ -143,9 +147,9 @@ class PlaywrightTestRunner:
 
         return failures, total_tests, passed_tests, failed_tests
 
-    def _extract_failures_from_suites(self, suites: List[Dict[str, Any]], failures: List[TestFailure]):
+    def _extract_failures_from_suites(self, suites: List[Dict[str, Any]], failures: List[TestFailure], parent_file: str = ""):
         for suite in suites:
-            file_path = suite.get("file", "")
+            file_path = suite.get("file") or parent_file
             for spec in suite.get("specs", []):
                 title = spec.get("title", "")
                 line = spec.get("line")
@@ -182,4 +186,4 @@ class PlaywrightTestRunner:
 
             # Recursive traversal for nested suites
             if "suites" in suite:
-                self._extract_failures_from_suites(suite["suites"], failures)
+                self._extract_failures_from_suites(suite["suites"], failures, parent_file=file_path)

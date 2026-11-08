@@ -67,15 +67,12 @@ class VerifierAgent(BaseAgent):
             retest_result = self.test_runner.run_tests(test_filter=test_filter, test_grep=test_grep)
 
             # Check if validation passed:
-            # 1. Total suite passed
-            # 2. OR targeted test specifically passed (not present in retest_result.failures)
+            # Playwright must have executed the targeted test and passed with 0 failures
             is_verified = False
-            if retest_result.passed:
+            if retest_result.passed and retest_result.total_tests > 0 and retest_result.failed_tests == 0:
                 is_verified = True
-            elif test_title and retest_result.total_tests > 0:
-                test_failed = any(test_title in f.title or f.title in test_title for f in retest_result.failures)
-                if not test_failed:
-                    is_verified = True
+            elif test_title and retest_result.total_tests > 0 and retest_result.failed_tests == 0 and retest_result.passed_tests > 0:
+                is_verified = True
 
             if is_verified:
                 print(f"[{self.name}] SUCESSO: O teste passou com a autocura aplicada!")

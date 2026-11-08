@@ -58,11 +58,20 @@ class GitManager:
             print(f"[GitManager] Aviso ao criar branch '{branch_name}': {res.stderr.strip()}")
         return branch_name
 
+    def _ensure_git_user_config(self):
+        check_name = self.run_cmd(["git", "config", "user.name"])
+        if not check_name.stdout.strip():
+            self.run_cmd(["git", "config", "user.name", "github-actions[bot]"])
+        check_email = self.run_cmd(["git", "config", "user.email"])
+        if not check_email.stdout.strip():
+            self.run_cmd(["git", "config", "user.email", "github-actions[bot]@users.noreply.github.com"])
+
     def commit_changes(self, message: str) -> bool:
         if not self.is_git_repository():
             print("[GitManager] Repositório Git não detectado. Mudanças preservadas localmente no disco.")
             return True
 
+        self._ensure_git_user_config()
         self.run_cmd(["git", "add", "."])
         res = self.run_cmd(["git", "commit", "-m", message])
         if res.returncode == 0:
