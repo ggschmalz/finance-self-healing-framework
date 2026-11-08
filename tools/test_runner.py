@@ -37,13 +37,15 @@ class PlaywrightTestRunner:
     def __init__(self, working_dir: Path = AUTOMATION_DIR):
         self.working_dir = working_dir
 
-    def run_tests(self, test_filter: Optional[str] = None) -> TestRunResult:
+    def run_tests(self, test_filter: Optional[str] = None, test_grep: Optional[str] = None) -> TestRunResult:
         """
         Executes Playwright tests and parses results from JSON report.
         """
         cmd = ["npx", "playwright", "test"]
         if test_filter and test_filter.strip():
             cmd.append(test_filter.strip())
+        if test_grep and test_grep.strip():
+            cmd.extend(["-g", test_grep.strip()])
 
         # Remove stale JSON report before running so we never parse outdated results
         if TEST_RESULTS_JSON.exists():

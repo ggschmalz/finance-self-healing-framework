@@ -182,7 +182,12 @@ class SelfHealingOrchestrator:
 
             # Passo 3: Verificação Empírica e Guardrails Estáticos
             print(f"🤖 [3/3] Acionando {self.verifier.name}...")
-            verification_result = self.verifier.run(healer_result)
+            verifier_context = {
+                **healer_result,
+                "test_title": failure.title,
+                "test_file_path": failure.file_path
+            }
+            verification_result = self.verifier.run(verifier_context)
 
             if verification_result.get("verified"):
                 print(f"✨ [Sucesso] Falha de script curada e validada na tentativa {attempt}!")

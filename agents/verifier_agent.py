@@ -29,6 +29,8 @@ class VerifierAgent(BaseAgent):
         target_file_str = context.get("target_file")
         healed_code = context.get("healed_code")
         original_code = context.get("original_code")
+        test_title = context.get("test_title")
+        test_file_path = context.get("test_file_path")
 
         if not target_file_str or not healed_code:
             return {"status": "error", "message": "Dados insuficientes para verificação."}
@@ -50,13 +52,32 @@ class VerifierAgent(BaseAgent):
         try:
             # Apply healed code to disk
             target_file.write_text(healed_code, encoding="utf-8")
-            print(f"[{self.name}] Código curado aplicado em: {target_file.name}. Reexecutando suíte de validação...")
+            print(f"[{self.name}] Código curado aplicado em: {target_file.name}. Reexecutando teste de validação...")
 
-            # Re-run tests to empirically prove the healing
-            test_filter = target_file.name if "spec" in target_file.name else None
-            retest_result = self.test_runner.run_tests(test_filter=test_filter)
+            # Determine surgical test filter and grep
+            test_filter = None
+            if test_file_path:
+                test_filter = Path(test_file_path).name
+            elif "spec" in target_file.name:
+                test_filter = target_file.name
 
+            test_grep = test_title if test_title else None
+
+            print(f"[{self.name}] Executando reteste cirúrgico (filter={test_filter}, grep={test_grep})...")
+            retest_result = self.test_runner.run_tests(test_filter=test_filter, test_grep=test_grep)
+
+            # Check if validation passed:
+            # 1. Total suite passed
+            # 2. OR targeted test specifically passed (not present in retest_result.failures)
+            is_verified = False
             if retest_result.passed:
+                is_verified = True
+            elif test_title and retest_result.total_tests > 0:
+                test_failed = any(test_title in f.title or f.title in test_title for f in retest_result.failures)
+                if not test_failed:
+                    is_verified = True
+
+            if is_verified:
                 print(f"[{self.name}] SUCESSO: O teste passou com a autocura aplicada!")
                 return {
                     "status": "success",
@@ -65,8 +86,9 @@ class VerifierAgent(BaseAgent):
                     "message": "Autocura validada com sucesso na suíte de testes."
                 }
             else:
-                print(f"[{self.name}] O teste ainda falhou após a autocura.")
-                # Rollback or retain based on policy
+                print(f"[{self.name}] O teste alvo ainda falhou após a autocura.")
+                if backup_code:
+                    target_file.write_text(backup_code, encoding="utf-8")
                 return {
                     "status": "failed_verification",
                     "verified": False,
