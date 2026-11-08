@@ -200,13 +200,15 @@ class AnalystAgent(BaseAgent):
         raw_response = self.generate(system_prompt, user_prompt, temperature=0.1)
         parsed = self._parse_analysis_response(raw_response, target_file, failure, ground_truth)
 
+        resolved_target = self._resolve_canonical_path(parsed.get("target_file"), target_file, failure)
+
         return {
             "status": "success",
             "failure_type": parsed.get("failure_type", "SYSTEM_BUG"),
             "confidence_score": parsed.get("confidence_score", 0.8),
             "action_required": parsed.get("action_required", "FAIL_PIPELINE"),
             "specification_reference": parsed.get("specification_reference", "N/A"),
-            "target_file": parsed.get("target_file") or (str(target_file) if target_file else None),
+            "target_file": str(resolved_target) if resolved_target else (str(target_file) if target_file else None),
             "target_code": code_context,
             "broken_locator_or_assertion": parsed.get("broken_locator_or_assertion", ""),
             "root_cause_explanation": parsed.get("root_cause_explanation", ""),
@@ -215,6 +217,36 @@ class AnalystAgent(BaseAgent):
             "analysis": raw_response,
             "failure_summary": failure.error_message[:200]
         }
+
+    def _resolve_canonical_path(
+        self,
+        candidate_path: Optional[str],
+        default_target: Optional[Path],
+        failure: Any
+    ) -> Optional[Path]:
+        if candidate_path:
+            cand = Path(candidate_path)
+            if cand.is_absolute() and cand.exists():
+                return cand.resolve()
+            if (AUTOMATION_DIR / cand).exists():
+                return (AUTOMATION_DIR / cand).resolve()
+            for sub in ["pages", "tests"]:
+                if (AUTOMATION_DIR / sub / cand.name).exists():
+                    return (AUTOMATION_DIR / sub / cand.name).resolve()
+
+        if default_target and default_target.exists():
+            return default_target.resolve()
+
+        if failure and getattr(failure, "file_path", None):
+            full_path = AUTOMATION_DIR / failure.file_path
+            if full_path.exists():
+                return full_path.resolve()
+            for sub in ["tests", "pages"]:
+                cand = AUTOMATION_DIR / sub / Path(failure.file_path).name
+                if cand.exists():
+                    return cand.resolve()
+
+        return default_target.resolve() if default_target else None
 
     def _parse_analysis_response(
         self,

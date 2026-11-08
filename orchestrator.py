@@ -205,7 +205,12 @@ class SelfHealingOrchestrator:
                 # Persistência via Git e PR
                 if AUTO_CREATE_PR:
                     has_blockers = len(self.system_bugs) > 0
-                    self._persist_fix(failure.title, analysis_result.get("analysis", ""), is_blocked=has_blockers)
+                    self._persist_fix(
+                        failure.title,
+                        analysis_result.get("analysis", ""),
+                        target_file=target_file,
+                        is_blocked=has_blockers
+                    )
 
                 return True
             else:
@@ -221,13 +226,40 @@ class SelfHealingOrchestrator:
         })
         return False
 
-    def _persist_fix(self, test_title: str, diagnostic: str, is_blocked: bool = False):
+    def _infer_scope(self, text: str) -> str:
+        t = (text or "").lower()
+        if "crd" in t or "credit" in t or "cartao" in t or "fatura" in t:
+            return "crd"
+        elif "trn" in t or "transac" in t:
+            return "trn"
+        elif "dsh" in t or "dash" in t:
+            return "dsh"
+        elif "cfg" in t or "setting" in t or "config" in t:
+            return "cfg"
+        elif "usr" in t or "user" in t or "usuario" in t:
+            return "usr"
+        elif "aut" in t or "auth" in t or "login" in t:
+            return "aut"
+        return "e2e"
+
+    def _persist_fix(
+        self,
+        test_title: str,
+        diagnostic: str,
+        target_file: Optional[str] = None,
+        is_blocked: bool = False
+    ):
         print("\n📦 [Git Manager] Persistindo correção no repositório...")
-        branch = self.git_manager.create_healing_branch(test_title)
+        scope = self._infer_scope(test_title)
+        branch = self.git_manager.ensure_session_branch(scope=scope)
 
         tag = "[BLOCKED BY SYSTEM BUG]" if is_blocked else ""
         commit_msg = f"fix(e2e): {tag} self-healing aplicado para '{test_title}'".strip()
-        committed = self.git_manager.commit_changes(commit_msg)
+        
+        if target_file:
+            committed = self.git_manager.commit_file(target_file, commit_msg)
+        else:
+            committed = self.git_manager.commit_changes(commit_msg)
 
         if committed:
             status_warning = ""

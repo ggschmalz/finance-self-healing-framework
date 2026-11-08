@@ -8,6 +8,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from agents.base_agent import BaseAgent
 from providers.base_provider import BaseLLMProvider
 from tools.test_runner import PlaywrightTestRunner
+from config import AUTOMATION_DIR
 
 
 class VerifierAgent(BaseAgent):
@@ -36,7 +37,7 @@ class VerifierAgent(BaseAgent):
         if not target_file_str or not healed_code:
             return {"status": "error", "message": "Dados insuficientes para verificação."}
 
-        target_file = Path(target_file_str)
+        target_file = self._resolve_target_file(target_file_str)
 
         # Static Code Quality Check
         static_check_passed, warning = self._verify_static_rules(healed_code)
@@ -103,6 +104,24 @@ class VerifierAgent(BaseAgent):
                 "verified": False,
                 "message": f"Erro durante validação: {str(e)}"
             }
+
+    def _resolve_target_file(self, target_file_str: str) -> Path:
+        target_path = Path(target_file_str)
+        if target_path.is_absolute() and target_path.exists():
+            return target_path.resolve()
+
+        # Check relative to AUTOMATION_DIR
+        candidate = AUTOMATION_DIR / target_path
+        if candidate.exists():
+            return candidate.resolve()
+
+        # Check by filename inside pages or tests
+        for sub in ["pages", "tests"]:
+            cand = AUTOMATION_DIR / sub / target_path.name
+            if cand.exists():
+                return cand.resolve()
+
+        return candidate.resolve()
 
     def _verify_static_rules(self, code: str) -> tuple[bool, str]:
         if "waitForTimeout" in code:
