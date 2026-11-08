@@ -374,6 +374,18 @@ class SelfHealingOrchestrator:
                         f.write(f"- **Especificação Referenciada:** `{healed['spec_ref']}`\n")
                         f.write(f"- **Ação:** {healed['patch_summary']}\n\n")
 
+                if self.unresolved_scripts:
+                    f.write("## ⚠️ Scripts Não Resolvidos / Pendentes de Revisão Humana\n\n")
+                    for pending in self.unresolved_scripts:
+                        f.write(f"### ⚠️ `{pending['test_title']}`\n")
+                        f.write(f"- **Arquivo:** `{pending.get('target_file') or 'N/A'}`\n")
+                        f.write(f"- **Motivo:** {pending.get('reason', 'N/A')}\n")
+                        if pending.get("history"):
+                            last_err = pending["history"][-1].get("details", "")
+                            if last_err:
+                                f.write(f"- **Último Retorno do Verificador:** {last_err}\n")
+                        f.write("\n")
+
             print(f"📄 [Logs] Relatórios de execução salvos com sucesso em: {LOGS_DIR}")
         except Exception as e:
             print(f"⚠️ [Orchestrator] Falha ao salvar logs em disco: {e}")
@@ -411,6 +423,19 @@ class SelfHealingOrchestrator:
                     f.write("| :--- | :--- | :---: | :--- |\n")
                     for healed in self.healed_tests:
                         f.write(f"| `{healed['test_title']}` | `{healed['target_file']}` | {healed['attempt']} | {healed['patch_summary']} |\n")
+                    f.write("\n")
+
+                if self.unresolved_scripts:
+                    f.write("### ⚠️ Scripts Não Resolvidos / Pendentes de Revisão Humana\n\n")
+                    f.write("> [!WARNING]\n")
+                    f.write("> O SMA esgotou as tentativas de cura sem validação com sucesso dos testes abaixo. É necessária intervenção humana.\n\n")
+                    f.write("| Teste | Arquivo Alvo | Motivo | Diagnóstico / Última Rejeição |\n")
+                    f.write("| :--- | :--- | :--- | :--- |\n")
+                    for pending in self.unresolved_scripts:
+                        last_details = "N/A"
+                        if pending.get("history"):
+                            last_details = pending["history"][-1].get("details", "Teste continuou falhando na validação")
+                        f.write(f"| `{pending['test_title']}` | `{pending.get('target_file') or 'N/A'}` | {pending.get('reason', 'N/A')} | {last_details} |\n")
                     f.write("\n")
         except Exception as e:
             print(f"⚠️ [Orchestrator] Não foi possível escrever no GITHUB_STEP_SUMMARY: {e}")
