@@ -127,8 +127,34 @@ class GitManager:
             scope = "usr"
         elif "aut" in t or "auth" in t:
             scope = "aut"
+        elif "hom" in t or "home" in t or "menu" in t:
+            scope = "hom"
 
         return self.ensure_session_branch(scope=scope)
+
+    def checkout_branch_from_base(self, branch_name: str) -> str:
+        """
+        Cria ou reseta uma branch diretamente a partir da base_branch (ex: para PRs
+        de revisão manual humana de candidatos não validados).
+        """
+        if not self.base_branch:
+            self.base_branch = self.get_current_branch()
+
+        if not self.is_git_repository():
+            return branch_name
+
+        res = self.run_cmd(["git", "checkout", "-B", branch_name, self.base_branch])
+        if res.returncode == 0:
+            print(f"[GitManager] Branch de revisão criada: {branch_name} (base: {self.base_branch})")
+        else:
+            print(f"[GitManager] Aviso ao criar branch '{branch_name}': {res.stderr.strip()}")
+        return branch_name
+
+    def checkout_branch(self, branch_name: str) -> bool:
+        if not self.is_git_repository() or not branch_name:
+            return False
+        res = self.run_cmd(["git", "checkout", branch_name])
+        return res.returncode == 0
 
     def _ensure_git_user_config(self):
         check_name = self.run_cmd(["git", "config", "user.name"])
@@ -241,7 +267,42 @@ class GitManager:
                 print(f"[GitManager] Pull Request para '{target_branch}' já existe. Atualizando corpo...")
                 edit_cmd = ["gh", "pr", "edit", target_branch, "--title", title, "--body", body]
                 self.run_cmd(edit_cmd)
+                view_res = self.run_cmd(["gh", "pr", "view", target_branch, "--json", "url", "--jq", ".url"])
+                if view_res.returncode == 0 and view_res.stdout.strip():
+                    return view_res.stdout.strip()
                 return f"https://github.com/pulls (atualizado: {target_branch})"
 
             print(f"[GitManager] gh CLI retorno: {err_msg}")
             return None
+
+    def merge_pr(self, branch: Optional[str] = None, base: Optional[str] = None) -> bool:
+        """
+        Realiza o merge de um Pull Request validado na branch base (main) e remove a branch remota.
+        """
+        if not self.is_git_repository():
+            return False
+
+        target_branch = branch or self.session_branch
+        target_base = base or self.base_branch or "main"
+        if not target_branch or target_branch == target_base:
+            return False
+
+        merge_res = self.run_cmd(["gh", "pr", "merge", target_branch, "--merge", "--delete-branch"])
+        if merge_res.returncode == 0:
+            print(f"[GitManager] Pull Request da branch '{target_branch}' mergeado com sucesso em '{target_base}'!")
+            return True
+
+        print(f"[GitManager] Fallback: realizando merge via Git para '{target_branch}' -> '{target_base}'...")
+        self._ensure_git_user_config()
+        self.run_cmd(["git", "fetch", "origin", target_branch])
+        self.run_cmd(["git", "checkout", target_base])
+        self.run_cmd(["git", "pull", "origin", target_base])
+        git_merge = self.run_cmd([
+            "git", "merge", "--no-ff", f"origin/{target_branch}",
+            "-m", f"Merge pull request from {target_branch} (Auto-Merged by Self-Healing Pipeline)"
+        ])
+        if git_merge.returncode == 0:
+            push_res = self.run_cmd(["git", "push", "origin", target_base])
+            self.run_cmd(["git", "push", "origin", "--delete", target_branch])
+            return push_res.returncode == 0
+        return False
