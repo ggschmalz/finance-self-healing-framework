@@ -240,6 +240,8 @@ class SelfHealingOrchestrator:
             return "usr"
         elif "aut" in t or "auth" in t or "login" in t:
             return "aut"
+        elif "hom" in t or "home" in t or "menu" in t:
+            return "hom"
         return "e2e"
 
     def _persist_fix(
