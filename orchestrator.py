@@ -51,6 +51,10 @@ class SelfHealingOrchestrator:
         self.healed_tests: List[Dict[str, Any]] = []
         self.system_bugs: List[Dict[str, Any]] = []
         self.unresolved_scripts: List[Dict[str, Any]] = []
+        self.pending_review_prs: List[Dict[str, Any]] = []
+        self.auto_merge_pr: bool = False
+        self.healed_branch: str = ""
+        self.healed_pr_url: str = ""
         self.execution_log: Dict[str, Any] = {}
 
     def run_pipeline(self, test_filter: str = None) -> bool:
@@ -68,6 +72,7 @@ class SelfHealingOrchestrator:
         if initial_result.passed:
             print(f"\n✅ [Orchestrator] Todos os {initial_result.total_tests} testes passaram! Nenhuma intervenção necessária.")
             self.execution_duration_sec = time.time() - self.execution_start_time
+            self._write_github_outputs()
             self._save_execution_logs(passed=True, total_tests=initial_result.total_tests, failures=[])
             self._write_github_step_summary(passed=True, failures=[], total_tests=initial_result.total_tests)
             return True
@@ -89,10 +94,17 @@ class SelfHealingOrchestrator:
         self.execution_duration_sec = time.time() - self.execution_start_time
 
         # Determinação do status final da pipeline:
-        # Se houver qualquer BUG REAL DE SISTEMA, a pipeline DEVE falhar (Opção A)
+        # Se houver qualquer BUG REAL DE SISTEMA ou falha não resolvida, a pipeline DEVE falhar (Opção A)
         has_system_bugs = len(self.system_bugs) > 0
         pipeline_passed = all_healed and not has_system_bugs
 
+        # Finalização de Governança Git & Pull Requests:
+        # - Se pipeline_passed == True e houver fixes validados -> Abre PR e habilita Auto-Merge para o job final.
+        # - Se houver scripts corrigidos mas pendentes -> Abre PR exclusivo para revisão manual humana e emite alerta.
+        if AUTO_CREATE_PR:
+            self._finalize_prs_and_governance(pipeline_passed=pipeline_passed)
+
+        self._write_github_outputs()
         self._print_execution_summary(pipeline_passed)
         self._save_execution_logs(passed=pipeline_passed, total_tests=initial_result.total_tests, failures=initial_result.failures)
         self._write_github_step_summary(passed=pipeline_passed, failures=initial_result.failures, total_tests=initial_result.total_tests)
@@ -158,6 +170,7 @@ class SelfHealingOrchestrator:
 
         verifier_feedback = None
         attempt_history = []
+        last_healed_code: Optional[str] = None
 
         for attempt in range(1, MAX_HEALING_ATTEMPTS + 1):
             print(f"\n🔁 Tentativa de Autocura {attempt}/{MAX_HEALING_ATTEMPTS}")
@@ -180,6 +193,8 @@ class SelfHealingOrchestrator:
                 attempt_history.append({"attempt": attempt, "status": "healer_error", "details": msg})
                 continue
 
+            last_healed_code = healer_result.get("healed_code")
+
             # Passo 3: Verificação Empírica e Guardrails Estáticos
             print(f"🤖 [3/3] Acionando {self.verifier.name}...")
             verifier_context = {
@@ -192,35 +207,38 @@ class SelfHealingOrchestrator:
             if verification_result.get("verified"):
                 print(f"✨ [Sucesso] Falha de script curada e validada na tentativa {attempt}!")
 
+                committed = False
+                if AUTO_CREATE_PR:
+                    committed = self._commit_verified_fix(
+                        test_title=failure.title,
+                        target_file=target_file
+                    )
+
                 healed_entry = {
                     "test_title": failure.title,
                     "target_file": target_file,
                     "attempt": attempt,
                     "spec_ref": analysis_result.get("specification_reference", "N/A"),
                     "patch_summary": analysis_result.get("healing_recommendations", "Ajuste de seletores"),
+                    "diagnostic": analysis_result.get("analysis", ""),
+                    "committed": committed,
                     "history": attempt_history
                 }
                 self.healed_tests.append(healed_entry)
-
-                # Persistência via Git e PR
-                if AUTO_CREATE_PR:
-                    has_blockers = len(self.system_bugs) > 0
-                    self._persist_fix(
-                        failure.title,
-                        analysis_result.get("analysis", ""),
-                        target_file=target_file,
-                        is_blocked=has_blockers
-                    )
-
                 return True
             else:
                 verifier_feedback = verification_result.get("message") or verification_result.get("error", "Teste continuou falhando")
                 print(f"⚠️ [Tentativa {attempt}] Verificação rejeitou o patch: {verifier_feedback}")
                 attempt_history.append({"attempt": attempt, "status": "verifier_rejected", "details": verifier_feedback})
 
+        resolved_target = str(self.verifier._resolve_target_file(target_file)) if target_file else None
         self.unresolved_scripts.append({
             "test_title": failure.title,
             "target_file": target_file,
+            "resolved_target_file": resolved_target,
+            "candidate_code": last_healed_code,
+            "diagnostic": analysis_result.get("analysis", ""),
+            "spec_ref": analysis_result.get("specification_reference", "N/A"),
             "reason": f"Esgotadas {MAX_HEALING_ATTEMPTS} tentativas sem validação com sucesso",
             "history": attempt_history
         })
@@ -244,49 +262,179 @@ class SelfHealingOrchestrator:
             return "hom"
         return "e2e"
 
-    def _persist_fix(
+    def _commit_verified_fix(
         self,
         test_title: str,
-        diagnostic: str,
-        target_file: Optional[str] = None,
-        is_blocked: bool = False
-    ):
-        print("\n📦 [Git Manager] Persistindo correção no repositório...")
+        target_file: Optional[str] = None
+    ) -> bool:
+        print("\n📦 [Git Manager] Registrando commit cirúrgico na branch de sessão...")
         scope = self._infer_scope(test_title)
-        branch = self.git_manager.ensure_session_branch(scope=scope)
-
-        tag = "[BLOCKED BY SYSTEM BUG]" if is_blocked else ""
-        commit_msg = f"fix(e2e): {tag} self-healing aplicado para '{test_title}'".strip()
-        
+        self.git_manager.ensure_session_branch(scope=scope)
+        commit_msg = f"fix(e2e): self-healing aplicado para '{test_title}'"
         if target_file:
-            committed = self.git_manager.commit_file(target_file, commit_msg)
-        else:
-            committed = self.git_manager.commit_changes(commit_msg)
+            return self.git_manager.commit_file(target_file, commit_msg)
+        return self.git_manager.commit_changes(commit_msg)
 
-        if committed:
-            status_warning = ""
-            if is_blocked:
-                status_warning = (
-                    "> [!WARNING]\n"
-                    "> **Atenção:** Esta suíte de testes também detectou regressões/bugs funcionais de produto na mesma rodada.\n"
-                    "> O script foi curado com sucesso, mas a aprovação do deploy permanece bloqueada até correção da aplicação.\n\n"
+    def _finalize_prs_and_governance(self, pipeline_passed: bool):
+        """
+        Consolida a governança de Pull Requests ao final da suíte:
+        1. Se houver scripts curados E a pipeline inteira passou (pipeline_passed == True):
+           - Abre o PR e habilita o Auto-Merge para o job final da pipeline.
+        2. Se houver scripts curados, MAS a pipeline falhou (bloqueada por SYSTEM_BUG ou outro script pendente):
+           - Abre o PR marcado como [PENDENTE DE REVISÃO HUMANA], bloqueia auto-merge e emite alerta.
+        3. Se houver scripts corrigidos pelo HealerAgent mas pendentes de validação (candidate_code em unresolved_scripts):
+           - Abre um PR em branch dedicada de revisão ([PENDENTE DE REVISÃO HUMANA]) e emite alerta para o humano.
+        """
+        healed_files = {h.get("target_file") for h in self.healed_tests if h.get("target_file")}
+
+        # Caso 1 e 2: Scripts validados no loop e commitados na session_branch
+        if self.healed_tests and self.git_manager.session_branch:
+            branch = self.git_manager.session_branch
+            tests_list_md = "\n".join(
+                f"- `{h['test_title']}` (`{h['target_file']}` — validado na tentativa {h['attempt']})"
+                for h in self.healed_tests
+            )
+            diagnostics_md = "\n\n".join(
+                f"#### `{h['test_title']}`\n{h.get('diagnostic', 'N/A')}"
+                for h in self.healed_tests
+            )
+
+            if pipeline_passed:
+                if len(self.healed_tests) == 1:
+                    pr_title = f"fix(e2e): self-healing validado para {self.healed_tests[0]['test_title']}"
+                else:
+                    pr_title = f"fix(e2e): self-healing validado para {len(self.healed_tests)} scripts E2E"
+
+                pr_body = (
+                    "## 🤖 Autocura Aplicada e Validada com Sucesso (Self-Healing SMA)\n\n"
+                    "> [!TIP]\n"
+                    "> **Auto-Merge Habilitado:** Todos os testes da suíte passaram após a autocura sem regressões de produto (`SYSTEM_BUG = 0`).\n"
+                    "> Este Pull Request será integrado automaticamente na branch principal (`main`) pelo job final da pipeline.\n\n"
+                    "### ✅ Scripts Curados e Validados\n"
+                    f"{tests_list_md}\n\n"
+                    "### 🔍 Diagnóstico do Oráculo de Testes (AnalystAgent)\n"
+                    f"{diagnostics_md}\n\n"
+                    "### 🛡️ Validação Empírica\n"
+                    "O `VerifierAgent` reexecutou a suíte Playwright e confirmou 100% de aprovação sem violação de guardrails estáticos."
                 )
+                pr_url = self.git_manager.push_and_create_pr(
+                    branch=branch,
+                    title=pr_title,
+                    body=pr_body
+                )
+                self.auto_merge_pr = True
+                self.healed_branch = branch
+                self.healed_pr_url = pr_url or ""
+                print(f"🔀 [Orchestrator] Fix validado com sucesso! PR habilitado para Auto-Merge no job final: {self.healed_pr_url or branch}")
+            else:
+                if len(self.healed_tests) == 1:
+                    pr_title = f"fix(e2e): [PENDENTE DE REVISÃO HUMANA] self-healing para {self.healed_tests[0]['test_title']}"
+                else:
+                    pr_title = f"fix(e2e): [PENDENTE DE REVISÃO HUMANA] self-healing para {len(self.healed_tests)} scripts E2E"
 
-            pr_body = (
-                "## 🤖 Autocura Aplicada Automaticamente (Self-Healing SMA)\n\n"
-                f"{status_warning}"
-                f"**Teste Afetado:** `{test_title}`\n\n"
-                "### 🔍 Diagnóstico do Oráculo de Testes (AnalystAgent)\n"
-                f"{diagnostic}\n\n"
-                "### ✅ Validação Empírica\n"
-                "O VerifierAgent reexecutou a suíte Playwright e confirmou a aprovação do teste sem violação de guardrails."
-            )
-            pr_title = f"fix(e2e): {tag} self-healing para {test_title}".strip()
-            self.git_manager.push_and_create_pr(
-                branch=branch,
-                title=pr_title,
-                body=pr_body
-            )
+                pr_body = (
+                    "## ⚠️ Autocura Pendente de Revisão Manual pelo Humano\n\n"
+                    "> [!WARNING]\n"
+                    "> **🚨 AÇÃO HUMANA NECESSÁRIA:** Os scripts listados abaixo foram corrigidos pelo SMA, porém a execução da pipeline **não foi aprovada integralmente** (foram detectados bugs reais de produto ou outros testes pendentes na mesma rodada).\n"
+                    "> O **Auto-Merge foi bloqueado por segurança**. Um revisor humano deve inspecionar e aprovar este Pull Request manualmente.\n\n"
+                    "### 🔧 Scripts Corrigidos nesta Branch\n"
+                    f"{tests_list_md}\n\n"
+                    "### 🔍 Diagnóstico do Oráculo de Testes (AnalystAgent)\n"
+                    f"{diagnostics_md}\n"
+                )
+                pr_url = self.git_manager.push_and_create_pr(
+                    branch=branch,
+                    title=pr_title,
+                    body=pr_body
+                )
+                self.auto_merge_pr = False
+                pending_info = {
+                    "branch": branch,
+                    "pr_url": pr_url or f"Branch: {branch}",
+                    "reason": "Script curado em rodada com bloqueios/pendências na pipeline",
+                    "tests": [h["test_title"] for h in self.healed_tests]
+                }
+                self.pending_review_prs.append(pending_info)
+                print(f"::warning title=Revisão Manual Necessária (Self-Healing)::PR aberto para revisão humana (Auto-Merge bloqueado): {pending_info['pr_url']}")
+
+        # Caso 3: Scripts corrigidos pelo HealerAgent mas pendentes (não validados pelo VerifierAgent)
+        candidates = [
+            u for u in self.unresolved_scripts
+            if u.get("candidate_code")
+            and u.get("resolved_target_file")
+            and u.get("target_file") not in healed_files
+        ]
+        if candidates and self.git_manager.is_git_repository():
+            previous_branch = self.git_manager.get_current_branch()
+            first_scope = self._infer_scope(candidates[0].get("test_title", "e2e"))
+            review_branch_name = self.git_manager.get_healing_branch_name(scope=f"{first_scope}-pending-review")
+            self.git_manager.checkout_branch_from_base(review_branch_name)
+
+            committed_candidates = []
+            for cand in candidates:
+                target_path = Path(cand["resolved_target_file"])
+                try:
+                    target_path.write_text(cand["candidate_code"], encoding="utf-8")
+                    commit_msg = f"fix(e2e): [PENDENTE DE REVISÃO HUMANA] tentativa de cura para '{cand['test_title']}'"
+                    if self.git_manager.commit_file(target_path, commit_msg):
+                        committed_candidates.append(cand)
+                except Exception as e:
+                    print(f"⚠️ [Orchestrator] Aviso ao preparar branch de revisão para {target_path}: {e}")
+
+            if committed_candidates:
+                cand_list_md = "\n".join(
+                    f"- `{c['test_title']}` (`{c.get('target_file')}`) — Motivo: {c.get('reason')}"
+                    for c in committed_candidates
+                )
+                cand_diag_md = "\n\n".join(
+                    f"#### `{c['test_title']}`\n{c.get('diagnostic', 'N/A')}"
+                    for c in committed_candidates
+                )
+                pr_title = f"fix(e2e): [PENDENTE DE REVISÃO HUMANA] correção pendente para {committed_candidates[0]['test_title']}"
+                pr_body = (
+                    "## 🚨 Correção de Script Pendente de Revisão Manual pelo Humano\n\n"
+                    "> [!CAUTION]\n"
+                    "> **REVISÃO HUMANA OBRIGATÓRIA:** O `HealerAgent` gerou uma correção candidata para o(s) script(s) abaixo, mas a validação automática (`VerifierAgent`) não obteve aprovação total dentro do limite de tentativas.\n"
+                    "> Este Pull Request **não será mergeado automaticamente**. Revise o código proposto, ajuste se necessário e aprove manualmente.\n\n"
+                    "### ⚠️ Scripts com Correção Pendente\n"
+                    f"{cand_list_md}\n\n"
+                    "### 🔍 Diagnóstico Inicial do Oráculo (AnalystAgent)\n"
+                    f"{cand_diag_md}\n"
+                )
+                pr_url = self.git_manager.push_and_create_pr(
+                    branch=review_branch_name,
+                    title=pr_title,
+                    body=pr_body
+                )
+                pending_info = {
+                    "branch": review_branch_name,
+                    "pr_url": pr_url or f"Branch: {review_branch_name}",
+                    "reason": "Correção candidata gerada pelo HealerAgent pendente de validação humana",
+                    "tests": [c["test_title"] for c in committed_candidates]
+                }
+                self.pending_review_prs.append(pending_info)
+                print(f"::warning title=Revisão Manual Necessária (Self-Healing)::Script corrigido mas pendente de validação humana. PR aberto: {pending_info['pr_url']}")
+
+            # Restaura a branch anterior para não afetar o estado final do workspace
+            self.git_manager.checkout_branch(previous_branch)
+
+    def _write_github_outputs(self):
+        """
+        Exporta variáveis de decisão para o GITHUB_OUTPUT permitindo que o job final
+        da pipeline faça o auto-merge apenas quando o fix for validado com sucesso.
+        """
+        github_output = os.getenv("GITHUB_OUTPUT")
+        if not github_output:
+            return
+
+        try:
+            with open(github_output, "a", encoding="utf-8") as f:
+                f.write(f"auto_merge_pr={'true' if self.auto_merge_pr else 'false'}\n")
+                f.write(f"healed_branch={self.healed_branch}\n")
+                f.write(f"healed_pr_url={self.healed_pr_url}\n")
+                f.write(f"pending_review_count={len(self.pending_review_prs)}\n")
+        except Exception as e:
+            print(f"⚠️ [Orchestrator] Não foi possível escrever no GITHUB_OUTPUT: {e}")
 
     def _print_execution_summary(self, all_success: bool):
         print("\n==================================================")
@@ -301,9 +449,16 @@ class SelfHealingOrchestrator:
         for item in self.system_bugs:
             print(f"   • {item['test_title']} [{item['spec_ref']}]")
 
-        print(f"⚠️ Scripts Não Resolvidos: {len(self.unresolved_scripts)}")
+        print(f"⚠️ Scripts Não Resolvidos / Pendentes: {len(self.unresolved_scripts)}")
         for item in self.unresolved_scripts:
             print(f"   • {item['test_title']} ({item['reason']})")
+
+        if self.auto_merge_pr:
+            print(f"🔀 Auto-Merge Agendado para o Job Final: SIM (Branch: {self.healed_branch})")
+        elif self.pending_review_prs:
+            print(f"🚨 PR(s) Abertos para Revisão Manual pelo Humano: {len(self.pending_review_prs)}")
+            for pr in self.pending_review_prs:
+                print(f"   • {pr['pr_url']} ({pr['reason']})")
 
         print("--------------------------------------------------")
         if all_success:
@@ -319,16 +474,26 @@ class SelfHealingOrchestrator:
             "duration_seconds": round(self.execution_duration_sec, 2),
             "status": "PASSED" if passed else "FAILED",
             "provider": self.provider.get_info(),
+            "governance": {
+                "auto_merge_pr": self.auto_merge_pr,
+                "healed_branch": self.healed_branch,
+                "healed_pr_url": self.healed_pr_url,
+                "pending_review_prs": self.pending_review_prs
+            },
             "summary": {
                 "total_tests_executed": total_tests,
                 "total_failures_detected": len(failures),
                 "healed_count": len(self.healed_tests),
                 "system_bugs_count": len(self.system_bugs),
-                "unresolved_count": len(self.unresolved_scripts)
+                "unresolved_count": len(self.unresolved_scripts),
+                "pending_review_prs_count": len(self.pending_review_prs)
             },
             "healed_tests": self.healed_tests,
             "system_bugs": self.system_bugs,
-            "unresolved_scripts": self.unresolved_scripts
+            "unresolved_scripts": [
+                {k: v for k, v in u.items() if k != "candidate_code"}
+                for u in self.unresolved_scripts
+            ]
         }
 
         try:
@@ -348,14 +513,22 @@ class SelfHealingOrchestrator:
                 f.write(f"# 🛡️ Relatório de Execução - Self-Healing SMA ({timestamp})\n\n")
                 f.write(f"- **Status Geral:** `{'APROVADO' if passed else 'REPROVADO'}`\n")
                 f.write(f"- **Duração:** `{self.execution_duration_sec:.2f} segundos`\n")
-                f.write(f"- **Provedor LLM:** `{self.provider.get_info()['provider']} ({self.provider.get_info()['model']})`\n\n")
+                f.write(f"- **Provedor LLM:** `{self.provider.get_info()['provider']} ({self.provider.get_info()['model']})`\n")
+                f.write(f"- **Auto-Merge no Job Final:** `{'HABILITADO' if self.auto_merge_pr else 'NÃO HABILITADO'}`\n\n")
 
                 f.write("## 📊 Métricas Consolidadas\n\n")
                 f.write(f"| Métrica | Quantidade |\n| :--- | :--- |\n")
                 f.write(f"| Falhas Detectadas | {len(failures)} |\n")
                 f.write(f"| Scripts Autocurados | {len(self.healed_tests)} |\n")
                 f.write(f"| Bugs Reais de Produto (Regressões) | {len(self.system_bugs)} |\n")
-                f.write(f"| Falhas Não Resolvidas | {len(self.unresolved_scripts)} |\n\n")
+                f.write(f"| Falhas Não Resolvidas | {len(self.unresolved_scripts)} |\n")
+                f.write(f"| PRs Pendentes de Revisão Humana | {len(self.pending_review_prs)} |\n\n")
+
+                if self.pending_review_prs:
+                    f.write("## 🚨 Pull Requests Pendentes de Revisão Manual pelo Humano\n\n")
+                    for pr in self.pending_review_prs:
+                        f.write(f"- **PR:** {pr['pr_url']} (`{pr['branch']}`) — *{pr['reason']}*\n")
+                    f.write("\n")
 
                 if self.system_bugs:
                     f.write("## 🛑 Bugs Reais de Produto Detectados (Não Autocuráveis)\n\n")
@@ -407,6 +580,21 @@ class SelfHealingOrchestrator:
                 f.write("| Total Testes | Total Falhas | Scripts Curados | Bugs de Produto | Scripts Pendentes |\n")
                 f.write("| :---: | :---: | :---: | :---: | :---: |\n")
                 f.write(f"| {total_tests} | {len(failures)} | {len(self.healed_tests)} | {len(self.system_bugs)} | {len(self.unresolved_scripts)} |\n\n")
+
+                if self.auto_merge_pr:
+                    f.write("> [!TIP]\n")
+                    f.write(f"> **🔀 Auto-Merge Habilitado para o Job Final:** Os scripts curados foram validados com 100% de sucesso na suíte. O Pull Request ({self.healed_pr_url or self.healed_branch}) será mergeado automaticamente na branch `main` ao final da execução da pipeline.\n\n")
+
+                if self.pending_review_prs:
+                    f.write("> [!WARNING]\n")
+                    f.write("> **🚨 ALERTA DE REVISÃO MANUAL HUMANA:** Existem scripts corrigidos mas pendentes que **não** serão mergeados automaticamente. Um Pull Request foi aberto para revisão manual pelo humano:\n\n")
+                    f.write("### 👀 Pull Requests Abertos para Revisão Manual pelo Humano\n\n")
+                    f.write("| Branch | Pull Request | Motivo / Status | Testes Afetados |\n")
+                    f.write("| :--- | :--- | :--- | :--- |\n")
+                    for pr in self.pending_review_prs:
+                        tests_str = ", ".join(f"`{t}`" for t in pr.get("tests", []))
+                        f.write(f"| `{pr['branch']}` | {pr['pr_url']} | {pr['reason']} | {tests_str} |\n")
+                    f.write("\n")
 
                 if self.system_bugs:
                     f.write("> [!CAUTION]\n")
