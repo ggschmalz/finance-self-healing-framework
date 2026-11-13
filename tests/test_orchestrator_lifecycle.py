@@ -73,8 +73,11 @@ class TestOrchestratorLifecycle(unittest.TestCase):
             {"verified": True, "message": "Teste passou com sucesso"}
         ]
         self.orchestrator.verifier.run = MagicMock(side_effect=verifier_responses)
+        self.orchestrator.git_manager.ensure_session_branch = MagicMock(return_value="branch-test")
         self.orchestrator.git_manager.create_healing_branch = MagicMock(return_value="branch-test")
+        self.orchestrator.git_manager.commit_file = MagicMock(return_value=True)
         self.orchestrator.git_manager.commit_changes = MagicMock(return_value=True)
+        self.orchestrator.git_manager.push_and_create_pr = MagicMock(return_value="https://github.com/pulls/1")
 
         success = self.orchestrator._execute_healing_loop(failure, analysis_mock)
 
@@ -131,8 +134,12 @@ class TestOrchestratorLifecycle(unittest.TestCase):
         self.orchestrator.analyst.run = mock_analyst_run
         self.orchestrator.healer.run = MagicMock(return_value={"status": "success"})
         self.orchestrator.verifier.run = MagicMock(return_value={"verified": True})
+        self.orchestrator.git_manager.session_branch = "branch-1"
+        self.orchestrator.git_manager.ensure_session_branch = MagicMock(return_value="branch-1")
         self.orchestrator.git_manager.create_healing_branch = MagicMock(return_value="branch-1")
+        self.orchestrator.git_manager.commit_file = MagicMock(return_value=True)
         self.orchestrator.git_manager.commit_changes = MagicMock(return_value=True)
+        self.orchestrator.git_manager.push_and_create_pr = MagicMock(return_value="https://github.com/pulls/2")
 
         pipeline_status = self.orchestrator.run_pipeline()
 

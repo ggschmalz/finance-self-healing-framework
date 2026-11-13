@@ -1,0 +1,41 @@
+name: Self-Healing Framework Unit Tests
+
+on:
+  push:
+    branches: [ main ]
+  pull_request:
+    branches: [ main ]
+  workflow_dispatch:
+
+jobs:
+  unit-tests:
+    name: Run SMA Unit & Scenario Tests
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout Self-Healing Framework
+        uses: actions/checkout@v7
+        with:
+          path: finance-self-healing-framework
+
+      - name: Checkout Product Ground Truth (Base da Verdade)
+        uses: actions/checkout@v7
+        with:
+          repository: ggschmalz/finance-app-product
+          token: ${{ secrets.GH_PAT_ACTIONS || github.token }}
+          path: finance-app-product
+
+      - name: Setup Python 3.11
+        uses: actions/setup-python@v7
+        with:
+          python-version: '3.11'
+          cache: 'pip'
+          cache-dependency-path: finance-self-healing-framework/requirements.txt
+
+      - name: Install Dependencies & Run Unit Tests
+        working-directory: finance-self-healing-framework
+        env:
+          PRODUCT_DIR: ${{ github.workspace }}/finance-app-product
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+          python -m unittest discover -s tests -v

@@ -108,7 +108,10 @@ def run_scenario_2() -> Dict[str, Any]:
     # Mock de verificação e persistência git
     orchestrator.verifier.run = MagicMock(return_value={"verified": True, "message": "Playwright test passed"})
     orchestrator.git_manager.is_git_repository = MagicMock(return_value=True)
-    orchestrator.git_manager.create_healing_branch = MagicMock(return_value="self-healing/settings-dark-mode")
+    orchestrator.git_manager.session_branch = "fix/self-healing/cfg-run-1"
+    orchestrator.git_manager.ensure_session_branch = MagicMock(return_value="fix/self-healing/cfg-run-1")
+    orchestrator.git_manager.create_healing_branch = MagicMock(return_value="fix/self-healing/cfg-run-1")
+    orchestrator.git_manager.commit_file = MagicMock(return_value=True)
     orchestrator.git_manager.commit_changes = MagicMock(return_value=True)
     orchestrator.git_manager.push_and_create_pr = MagicMock(return_value="https://github.com/empresa/finance-app/pull/42")
 
