@@ -1,0 +1,40 @@
+name: Validate Ground Truth & Traceability Matrix
+
+on:
+  push:
+    branches: [ main ]
+  pull_request:
+    branches: [ main ]
+  workflow_dispatch:
+
+jobs:
+  validate-specs:
+    name: Validate Ground Truth Specifications
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout Ground Truth Repository
+        uses: actions/checkout@v7
+
+      - name: Setup Python 3.12
+        uses: actions/setup-python@v7
+        with:
+          python-version: '3.12'
+
+      - name: Validate Traceability Matrix JSON & Linked Specifications
+        run: |
+          python -c "
+          import json, pathlib, sys
+          matrix_path = pathlib.Path('traceability_matrix.json')
+          data = json.loads(matrix_path.read_text(encoding='utf-8'))
+          missing = []
+          for mod_key, mod_val in data.get('modules', {}).items():
+              for us in mod_val.get('user_stories', []):
+                  for key in ('spec_file', 'strips_file'):
+                      rel = us.get(key)
+                      if rel and not pathlib.Path(rel).exists():
+                          missing.append(rel)
+          if missing:
+              print('Missing referenced files:', missing)
+              sys.exit(1)
+          print('Traceability matrix validated successfully! Modules:', list(data.get('modules', {}).keys()))
+          "

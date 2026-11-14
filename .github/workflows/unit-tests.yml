@@ -18,6 +18,7 @@ jobs:
           path: finance-self-healing-framework
 
       - name: Checkout Product Ground Truth (Base da Verdade)
+        continue-on-error: true
         uses: actions/checkout@v7
         with:
           repository: ggschmalz/finance-app-product

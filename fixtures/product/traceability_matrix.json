@@ -1,0 +1,133 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "version": "1.0.0",
+  "description": "Matriz de Rastreabilidade Central da Base da Verdade para consumo pelo AnalystAgent do Self-Healing SMA",
+  "system_under_test": "system-under-test/architecture_and_contracts.md",
+  "master_requirements": "requirements/master_requirements.md",
+  "planner_consolidated": "planner/formalizacao_strips_consolidada.md",
+  "planner_operators_prolog": "planner/operadores_planejador.pl",
+  "test_mappings": {
+    "auth.spec.ts": {
+      "module": "auth",
+      "module_name": "Autenticação e Sessão",
+      "spec_dir": "specifications/auth",
+      "user_stories": [
+        "specifications/auth/US-AUT-01_autenticacao_federada_google_oauth2.md",
+        "specifications/auth/US-AUT-02_renovacao_transparente_sessao_jwt.md",
+        "specifications/auth/US-AUT-03_encerramento_seguro_sessao_logout.md"
+      ],
+      "strips_operators": [
+        "specifications/auth/STRIPS_US-AUT-01_autenticar_google.md",
+        "specifications/auth/STRIPS_US-AUT-02_renovar_token_jwt.md",
+        "specifications/auth/STRIPS_US-AUT-03_fazer_logout.md"
+      ],
+      "requirements": ["RF-AUT-01", "RF-AUT-02", "RF-AUT-03", "RN-AUT-01", "RN-AUT-02"]
+    },
+    "transactions.spec.ts": {
+      "module": "transactions",
+      "module_name": "Gestão de Lançamentos Financeiros e Transações",
+      "spec_dir": "specifications/transactions",
+      "user_stories": [
+        "specifications/transactions/US-TRN-01_cadastro_nova_transacao_financeira.md",
+        "specifications/transactions/US-TRN-02_listagem_isolada_resumo_contabil_reativo.md",
+        "specifications/transactions/US-TRN-03_atualizacao_lancamento_financeiro.md",
+        "specifications/transactions/US-TRN-04_exclusao_definitiva_transacao.md",
+        "specifications/transactions/US-TRN-05_filtragem_multicriterio_busca_tempo_real.md",
+        "specifications/transactions/US-TRN-06_prevencao_descarte_involuntario_formulario.md"
+      ],
+      "strips_operators": [
+        "specifications/transactions/STRIPS_US-TRN-01_criar_transacao.md",
+        "specifications/transactions/STRIPS_US-TRN-02_consultar_resumo_transacoes.md",
+        "specifications/transactions/STRIPS_US-TRN-03_atualizar_transacao.md",
+        "specifications/transactions/STRIPS_US-TRN-04_excluir_transacao.md",
+        "specifications/transactions/STRIPS_US-TRN-05_filtrar_transacoes.md",
+        "specifications/transactions/STRIPS_US-TRN-06_cancelar_edicao_formulario.md"
+      ],
+      "requirements": ["RF-TRN-01", "RF-TRN-02", "RF-TRN-03", "RF-TRN-04", "RF-TRN-05", "RF-TRN-06", "RF-TRN-07", "RF-TRN-08", "RN-TRN-01", "RN-TRN-02", "RN-TRN-03", "RN-TRN-04"]
+    },
+    "dashboard.spec.ts": {
+      "module": "dashboard",
+      "module_name": "Painel Gerencial e Indicadores Orçamentários",
+      "spec_dir": "specifications/dashboard",
+      "user_stories": [
+        "specifications/dashboard/US-DSH-01_consolidacao_anual_indicadores_orcamentarios.md",
+        "specifications/dashboard/US-DSH-02_acompanhamento_grafico_evolucao_categorias.md",
+        "specifications/dashboard/US-DSH-03_monitoramento_cambial_tempo_real_fallback.md"
+      ],
+      "strips_operators": [
+        "specifications/dashboard/STRIPS_US-DSH-01_consultar_metricas_dashboard.md",
+        "specifications/dashboard/STRIPS_US-DSH-02_alternar_visualizacao_grafico.md",
+        "specifications/dashboard/STRIPS_US-DSH-03_obter_cotacoes_cambio.md"
+      ],
+      "requirements": ["RF-DSH-01", "RF-DSH-02", "RF-DSH-03", "RN-DSH-01", "RN-DSH-02", "RN-DSH-03"]
+    },
+    "settings.spec.ts": {
+      "module": "settings",
+      "module_name": "Configurações Globais e Aparência",
+      "spec_dir": "specifications/settings",
+      "user_stories": [
+        "specifications/settings/US-CFG-01_customizacao_aparencia_modo_escuro_paletas.md",
+        "specifications/settings/US-CFG-02_configuracao_regional_moeda_idioma.md"
+      ],
+      "strips_operators": [
+        "specifications/settings/STRIPS_US-CFG-01_alternar_tema_aparencia.md",
+        "specifications/settings/STRIPS_US-CFG-02_configurar_moeda_idioma.md"
+      ],
+      "requirements": ["RF-CFG-01", "RF-CFG-02", "RN-CFG-01", "RN-CFG-02"]
+    },
+    "users.spec.ts": {
+      "module": "users",
+      "module_name": "Gestão Administrativa de Contas e Usuários",
+      "spec_dir": "specifications/users",
+      "user_stories": [
+        "specifications/users/US-USR-01_bloqueio_preventivo_usuario_pendente.md",
+        "specifications/users/US-USR-02_gestao_administrativa_contas_papeis.md",
+        "specifications/users/US-USR-03_exclusao_administrativa_contas_usuarios.md"
+      ],
+      "strips_operators": [
+        "specifications/users/STRIPS_US-USR-01_verificar_status_pendente.md",
+        "specifications/users/STRIPS_US-USR-02_alterar_papel_usuario.md",
+        "specifications/users/STRIPS_US-USR-03_excluir_usuario.md"
+      ],
+      "requirements": ["RF-USR-01", "RF-USR-02", "RF-USR-03", "RN-USR-01", "RN-USR-02"]
+    },
+    "credit_cards.spec.ts": {
+      "module": "credit_cards",
+      "module_name": "Gestão de Cartões de Crédito e Faturas",
+      "spec_dir": "specifications/credit_cards",
+      "user_stories": [
+        "specifications/credit_cards/US-CRD-01_criacao_nova_fatura_cartao.md",
+        "specifications/credit_cards/US-CRD-02_listagem_faturas_resumo_totais.md",
+        "specifications/credit_cards/US-CRD-03_alternancia_status_liquidacao_fatura.md",
+        "specifications/credit_cards/US-CRD-04_exclusao_definitiva_fatura.md",
+        "specifications/credit_cards/US-CRD-05_lancamento_gasto_fatura.md",
+        "specifications/credit_cards/US-CRD-06_gestao_itens_fatura_edicao_remocao.md",
+        "specifications/credit_cards/US-CRD-07_apropriacao_contabil_dashboard_regime_vencimento.md"
+      ],
+      "strips_operators": [
+        "specifications/credit_cards/STRIPS_US-CRD-01_criar_fatura_cartao.md",
+        "specifications/credit_cards/STRIPS_US-CRD-02_consultar_faturas_cartao.md",
+        "specifications/credit_cards/STRIPS_US-CRD-03_alternar_status_fatura.md",
+        "specifications/credit_cards/STRIPS_US-CRD-04_excluir_fatura_cartao.md",
+        "specifications/credit_cards/STRIPS_US-CRD-05_lancar_gasto_fatura.md",
+        "specifications/credit_cards/STRIPS_US-CRD-06_gestao_itens_fatura.md",
+        "specifications/credit_cards/STRIPS_US-CRD-07_apropriar_faturas_dashboard.md"
+      ],
+      "requirements": ["RF-CRD-01", "RF-CRD-02", "RF-CRD-03", "RF-CRD-04", "RF-CRD-05", "RF-CRD-06", "RF-CRD-07", "RN-CRD-01", "RN-CRD-02", "RN-CRD-03", "RN-CRD-04"]
+    },
+    "homepage.spec.ts": {
+      "module": "homepage",
+      "module_name": "Recepção, Navegação e Homepage",
+      "spec_dir": "specifications/homepage",
+      "user_stories": [
+        "specifications/homepage/US-HOM-01_recepcao_navegacao_homepage.md",
+        "specifications/homepage/US-HOM-02_reordenacao_menu_lateral.md"
+      ],
+      "strips_operators": [
+        "specifications/homepage/STRIPS_US-HOM-01_acessar_homepage.md",
+        "specifications/homepage/STRIPS_US-HOM-02_navegar_menu_lateral.md"
+      ],
+      "requirements": ["RF-HOM-01", "RF-HOM-02", "RF-HOM-03", "RF-HOM-04", "RN-HOM-01", "RN-HOM-02", "RN-HOM-03"]
+    }
+  }
+}

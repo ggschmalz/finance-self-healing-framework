@@ -32,7 +32,18 @@ except Exception:
 
 # Product & Ground Truth Specifications Paths (Base da Verdade)
 DEFAULT_PRODUCT_DIR = BASE_DIR / "finance-app-product"
-PRODUCT_DIR = Path(os.getenv("PRODUCT_DIR", str(DEFAULT_PRODUCT_DIR)))
+FALLBACK_PRODUCT_DIR = FRAMEWORK_DIR / "fixtures" / "product"
+
+env_product = os.getenv("PRODUCT_DIR")
+if env_product and Path(env_product).exists() and (Path(env_product) / "traceability_matrix.json").exists():
+    PRODUCT_DIR = Path(env_product)
+elif DEFAULT_PRODUCT_DIR.exists() and (DEFAULT_PRODUCT_DIR / "traceability_matrix.json").exists():
+    PRODUCT_DIR = DEFAULT_PRODUCT_DIR
+elif FALLBACK_PRODUCT_DIR.exists() and (FALLBACK_PRODUCT_DIR / "traceability_matrix.json").exists():
+    PRODUCT_DIR = FALLBACK_PRODUCT_DIR
+else:
+    PRODUCT_DIR = Path(env_product) if env_product else DEFAULT_PRODUCT_DIR
+
 TRACEABILITY_MATRIX_PATH = PRODUCT_DIR / "traceability_matrix.json"
 REQUIREMENTS_DIR = PRODUCT_DIR / "requirements"
 SPECIFICATIONS_DIR = PRODUCT_DIR / "specifications"
