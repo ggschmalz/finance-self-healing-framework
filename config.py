@@ -7,10 +7,19 @@ BASE_DIR = Path(os.getenv("BASE_DIR", str(FRAMEWORK_DIR.parent)))
 
 # Target automation repository / folder (defaults to sibling finance-app-test-automation or automation)
 DEFAULT_AUTOMATION_DIR = BASE_DIR / "finance-app-test-automation"
-if not DEFAULT_AUTOMATION_DIR.exists():
-    DEFAULT_AUTOMATION_DIR = BASE_DIR / "automation"
+FALLBACK_AUTOMATION_DIR = FRAMEWORK_DIR / "fixtures" / "automation"
 
-AUTOMATION_DIR = Path(os.getenv("AUTOMATION_DIR", str(DEFAULT_AUTOMATION_DIR)))
+env_auto = os.getenv("AUTOMATION_DIR")
+if env_auto and Path(env_auto).exists():
+    AUTOMATION_DIR = Path(env_auto)
+elif DEFAULT_AUTOMATION_DIR.exists():
+    AUTOMATION_DIR = DEFAULT_AUTOMATION_DIR
+elif (BASE_DIR / "automation").exists():
+    AUTOMATION_DIR = BASE_DIR / "automation"
+elif FALLBACK_AUTOMATION_DIR.exists():
+    AUTOMATION_DIR = FALLBACK_AUTOMATION_DIR
+else:
+    AUTOMATION_DIR = Path(env_auto) if env_auto else DEFAULT_AUTOMATION_DIR
 PLAYWRIGHT_REPORT_DIR = AUTOMATION_DIR / "playwright-report"
 TEST_RESULTS_JSON = PLAYWRIGHT_REPORT_DIR / "test-results.json"
 PAGES_DIR = AUTOMATION_DIR / "pages"

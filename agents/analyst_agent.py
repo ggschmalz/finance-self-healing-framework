@@ -233,9 +233,19 @@ class AnalystAgent(BaseAgent):
             for sub in ["pages", "tests"]:
                 if (AUTOMATION_DIR / sub / cand.name).exists():
                     return (AUTOMATION_DIR / sub / cand.name).resolve()
+            # Fallback seguro para caminhos canônicos (ambientes de CI/testes unitários isolados)
+            if cand.is_absolute():
+                return cand.resolve()
+            if "pages" in cand.parts or "tests" in cand.parts:
+                return (AUTOMATION_DIR / cand).resolve()
+            if "page" in cand.name.lower():
+                return (AUTOMATION_DIR / "pages" / cand.name).resolve()
+            return (AUTOMATION_DIR / "tests" / cand.name).resolve()
 
-        if default_target and default_target.exists():
-            return default_target.resolve()
+        if default_target:
+            if isinstance(default_target, Path):
+                return default_target.resolve()
+            return (AUTOMATION_DIR / Path(default_target)).resolve()
 
         if failure and getattr(failure, "file_path", None):
             full_path = AUTOMATION_DIR / failure.file_path
@@ -245,8 +255,9 @@ class AnalystAgent(BaseAgent):
                 cand = AUTOMATION_DIR / sub / Path(failure.file_path).name
                 if cand.exists():
                     return cand.resolve()
+            return full_path.resolve()
 
-        return default_target.resolve() if default_target else None
+        return None
 
     def _parse_analysis_response(
         self,

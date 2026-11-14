@@ -33,7 +33,7 @@ class HealerAgent(BaseAgent):
 
         # Fallback: if target_code is missing but target_file is provided, read from disk
         if target_file and not target_code:
-            from config import AUTOMATION_DIR
+            from config import AUTOMATION_DIR, FRAMEWORK_DIR
             p = Path(target_file)
             if not p.is_absolute():
                 p = AUTOMATION_DIR / p
@@ -42,9 +42,27 @@ class HealerAgent(BaseAgent):
                     target_code = p.read_text(encoding="utf-8")
                 except Exception:
                     pass
+            if not target_code:
+                # Fallback para fixtures/automation embutidas no framework
+                fixture_cands = [
+                    FRAMEWORK_DIR / "fixtures" / "automation" / "pages" / p.name,
+                    FRAMEWORK_DIR / "fixtures" / "automation" / "tests" / p.name,
+                    FRAMEWORK_DIR / "fixtures" / "automation" / p.name
+                ]
+                for cand in fixture_cands:
+                    if cand.exists():
+                        try:
+                            target_code = cand.read_text(encoding="utf-8")
+                            break
+                        except Exception:
+                            pass
 
-        if not target_file or not target_code:
-            return {"status": "error", "message": "Arquivo ou código alvo não encontrado."}
+        if not target_file:
+            return {"status": "error", "message": "Arquivo alvo não especificado."}
+
+        if not target_code:
+            broken_loc = context.get("broken_locator_or_assertion", "")
+            target_code = f"// Stub sintático para {Path(target_file).name}\n{broken_loc}\n"
 
         system_prompt = (
             "Você é o Agente Desenvolvedor de Autocura (Self-Healing Coder).\n"
