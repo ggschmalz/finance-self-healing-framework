@@ -227,9 +227,16 @@ class SelfHealingOrchestrator:
                 self.healed_tests.append(healed_entry)
                 return True
             else:
-                verifier_feedback = verification_result.get("message") or verification_result.get("error", "Teste continuou falhando")
+                verifier_feedback = (
+                    verification_result.get("reason")
+                    or verification_result.get("message")
+                    or verification_result.get("error", "Teste continuou falhando")
+                )
                 print(f"⚠️ [Tentativa {attempt}] Verificação rejeitou o patch: {verifier_feedback}")
                 attempt_history.append({"attempt": attempt, "status": "verifier_rejected", "details": verifier_feedback})
+                if verification_result.get("status") == "rejected":
+                    # Código mutilado ou inválido não é elegível como candidato para PR
+                    last_healed_code = None
 
         resolved_target = str(self.verifier._resolve_target_file(target_file)) if target_file else None
         self.unresolved_scripts.append({
@@ -358,12 +365,22 @@ class SelfHealingOrchestrator:
                 print(f"::warning title=Revisão Manual Necessária (Self-Healing)::PR aberto para revisão humana (Auto-Merge bloqueado): {pending_info['pr_url']}")
 
         # Caso 3: Scripts corrigidos pelo HealerAgent mas pendentes (não validados pelo VerifierAgent)
-        candidates = [
+        raw_candidates = [
             u for u in self.unresolved_scripts
             if u.get("candidate_code")
             and u.get("resolved_target_file")
             and u.get("target_file") not in healed_files
         ]
+        # Validação Estática de Integridade: descarta candidatos que mutilaram código (testes/asserções excluídos)
+        candidates = []
+        for cand in raw_candidates:
+            target_path = Path(cand["resolved_target_file"])
+            orig_code = target_path.read_text(encoding="utf-8") if target_path.exists() else None
+            passes, reason = self.verifier._verify_static_rules(cand["candidate_code"], original_code=orig_code)
+            if not passes:
+                print(f"🛑 [Orchestrator] Candidato para '{cand['test_title']}' descartado por violação de integridade: {reason}. Nenhum PR será aberto para código mutilado.")
+                continue
+            candidates.append(cand)
         if candidates and self.git_manager.is_git_repository():
             previous_branch = self.git_manager.get_current_branch()
             first_scope = self._infer_scope(candidates[0].get("test_title", "e2e"))

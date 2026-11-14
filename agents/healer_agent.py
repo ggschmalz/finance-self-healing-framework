@@ -29,6 +29,8 @@ class HealerAgent(BaseAgent):
         target_code = context.get("target_code", "")
         analysis = context.get("analysis", "")
 
+        previous_attempt_error = context.get("previous_attempt_error")
+
         # Fallback: if target_code is missing but target_file is provided, read from disk
         if target_file and not target_code:
             from config import AUTOMATION_DIR
@@ -46,16 +48,27 @@ class HealerAgent(BaseAgent):
 
         system_prompt = (
             "Você é o Agente Desenvolvedor de Autocura (Self-Healing Coder).\n"
-            "Sua responsabilidade é reescrever o arquivo de teste ou Page-Object corrigindo a falha diagnosticada.\n"
-            "DIRETRIZES FUNDAMENTAIS:\n"
-            "1. Priorize localizadores semânticos e resilientes do Playwright (getByRole, getByLabel, getByText com regex case-insensitive).\n"
-            "2. Mantenha o padrão arquitetural Page Object Model e AAA (Arrange, Act, Assert).\n"
-            "3. NÃO utilize sleeps rígidos (como page.waitForTimeout).\n"
-            "4. Retorne APENAS o código TypeScript completo e corrigido do arquivo, envolvido estritamente em um bloco de código markdown ```typescript ... ```."
+            "Sua responsabilidade é reescrever o arquivo de teste ou Page-Object corrigindo a falha diagnosticada.\n\n"
+            "DIRETRIZES FUNDAMENTAIS E REGRAS INVIOLÁVEIS:\n"
+            "1. PROIBIÇÃO ABSOLUTA DE MUTILAÇÃO DE TESTES: Você NUNCA deve remover, excluir, omitir ou comentar blocos de teste (test(...), it(...), describe(...)). Todos os testes existentes no arquivo original DEVEM ser preservados integralmente.\n"
+            "2. PROIBIÇÃO ABSOLUTA DE SUPRESSÃO DE ASSERÇÕES: Você NUNCA deve remover, enfraquecer, comentar ou esvaziar asserções (expect(...)). As asserções representam os oráculos de teste das regras de negócio. Nenhuma asserção pode ser excluída para forçar um status de sucesso. A autocura deve atuar exclusivamente na robustez dos seletores/localizadores e sincronização assíncrona inteligente (expect.poll, waitFor).\n"
+            "3. PROIBIÇÃO DE ALTERAR OU MUTILAR MOCKS DE API: Nunca esvazie ou remova corpos de resposta de rotas mockadas (route.fulfill({ body: ... })) para contornar erros de renderização ou mascarar falhas.\n"
+            "4. Priorize localizadores semânticos e resilientes do Playwright (getByRole, getByLabel, getByText com regex case-insensitive).\n"
+            "5. Mantenha o padrão arquitetural Page Object Model e AAA (Arrange, Act, Assert).\n"
+            "6. NÃO utilize sleeps rígidos (como page.waitForTimeout).\n"
+            "7. Retorne APENAS o código TypeScript completo e corrigido do arquivo, envolvido estritamente em um bloco de código markdown ```typescript ... ```."
         )
 
         user_prompt = (
             f"Relatório de Diagnóstico do Analista:\n{analysis}\n\n"
+        )
+        if previous_attempt_error:
+            user_prompt += (
+                f"🚨 ATENÇÃO - A TENTATIVA ANTERIOR FOI REJEITADA PELO VERIFICADOR:\n"
+                f"{previous_attempt_error}\n"
+                f"Ajuste sua correção para solucionar o erro acima SEM VIOLAR as regras (nunca remova testes ou asserções!).\n\n"
+            )
+        user_prompt += (
             f"Caminho do Arquivo: {target_file}\n"
             f"Código Atual do Arquivo:\n```typescript\n{target_code}\n```"
         )
