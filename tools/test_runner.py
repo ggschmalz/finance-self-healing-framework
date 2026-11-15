@@ -36,7 +36,8 @@ class TestRunResult:
 
 class PlaywrightTestRunner:
     def __init__(self, working_dir: Path = AUTOMATION_DIR):
-        self.working_dir = working_dir
+        self.working_dir = Path(working_dir)
+        self.results_json_path = self.working_dir / "playwright-report" / "test-results.json"
 
     def run_tests(self, test_filter: Optional[str] = None, test_grep: Optional[str] = None) -> TestRunResult:
         """
@@ -53,9 +54,9 @@ class PlaywrightTestRunner:
             cmd.extend(["-g", escaped_grep])
 
         # Remove stale JSON report before running so we never parse outdated results
-        if TEST_RESULTS_JSON.exists():
+        if self.results_json_path.exists():
             try:
-                TEST_RESULTS_JSON.unlink()
+                self.results_json_path.unlink()
             except Exception:
                 pass
 
@@ -122,11 +123,11 @@ class PlaywrightTestRunner:
         )
 
     def _parse_json_results(self) -> tuple[List[TestFailure], int, int, int]:
-        if not TEST_RESULTS_JSON.exists():
+        if not self.results_json_path.exists():
             return [], 0, 0, 0
 
         try:
-            with open(TEST_RESULTS_JSON, "r", encoding="utf-8") as f:
+            with open(self.results_json_path, "r", encoding="utf-8") as f:
                 data = json.load(f)
         except Exception:
             return [], 0, 0, 0

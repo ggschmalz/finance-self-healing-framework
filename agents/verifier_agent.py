@@ -124,22 +124,220 @@ class VerifierAgent(BaseAgent):
             }
 
     def _resolve_target_file(self, target_file_str: str) -> Path:
+        base_dir = Path(getattr(self.test_runner, "working_dir", AUTOMATION_DIR) or AUTOMATION_DIR)
         target_path = Path(target_file_str)
         if target_path.is_absolute() and target_path.exists():
             return target_path.resolve()
 
-        # Check relative to AUTOMATION_DIR
-        candidate = AUTOMATION_DIR / target_path
-        if candidate.exists():
-            return candidate.resolve()
+        # Check relative to active test_runner working_dir first, then AUTOMATION_DIR
+        for root in (base_dir, AUTOMATION_DIR):
+            candidate = root / target_path
+            if candidate.exists():
+                return candidate.resolve()
+            for sub in ["pages", "tests"]:
+                cand = root / sub / target_path.name
+                if cand.exists():
+                    return cand.resolve()
 
-        # Check by filename inside pages or tests
-        for sub in ["pages", "tests"]:
-            cand = AUTOMATION_DIR / sub / target_path.name
-            if cand.exists():
-                return cand.resolve()
+        return (base_dir / target_path).resolve()
 
-        return candidate.resolve()
+    MATCHER_STRENGTH_WEIGHTS = {
+        # Level 3: Exact / High-specificity value, URL, count, text or equality assertions
+        "toHaveText": 3,
+        "toContainText": 3,
+        "toHaveValue": 3,
+        "toHaveURL": 3,
+        "toHaveTitle": 3,
+        "toHaveCount": 3,
+        "toHaveAttribute": 3,
+        "toHaveClass": 3,
+        "toHaveCSS": 3,
+        "toBe": 3,
+        "toEqual": 3,
+        "toStrictEqual": 3,
+        "toContain": 3,
+        "toMatch": 3,
+        # Level 2: Structural UI state / relational visibility assertions
+        "toBeVisible": 2,
+        "toBeHidden": 2,
+        "toBeEnabled": 2,
+        "toBeDisabled": 2,
+        "toBeChecked": 2,
+        "toBeEditable": 2,
+        "toBeFocused": 2,
+        "toBeAttached": 2,
+        "toBeGreaterThan": 2,
+        "toBeGreaterThanOrEqual": 2,
+        "toBeLessThan": 2,
+        "toBeLessThanOrEqual": 2,
+        # Level 1: Weak / generic truthiness or existence assertions (Lee, 2026 risk)
+        "toBeTruthy": 1,
+        "toBeDefined": 1,
+        "toBeFalsy": 1,
+        "toBeNull": 1,
+        "toBeUndefined": 1,
+    }
+
+    STRONG_ARGUMENT_MATCHERS = {
+        "toHaveText", "toContainText", "toHaveValue", "toHaveURL",
+        "toHaveTitle", "toHaveAttribute", "toMatch", "toContain"
+    }
+
+    def _scan_balanced_parens(self, text: str, open_paren_idx: int) -> tuple[str, int]:
+        """Retorna o conteúdo entre parênteses balanceados e o índice após o ')' de fechamento."""
+        depth = 0
+        in_quote: Optional[str] = None
+        escaped = False
+        i = open_paren_idx
+        n = len(text)
+        while i < n:
+            ch = text[i]
+            if escaped:
+                escaped = False
+            elif in_quote:
+                if ch == "\\":
+                    escaped = True
+                elif ch == in_quote:
+                    in_quote = None
+            else:
+                if ch in ("'", '"', "`"):
+                    in_quote = ch
+                elif ch == "(":
+                    depth += 1
+                elif ch == ")":
+                    depth -= 1
+                    if depth == 0:
+                        return text[open_paren_idx + 1:i], i + 1
+            i += 1
+        return text[open_paren_idx + 1:], n
+
+    def _extract_assertion_profile(self, code: str) -> list[Dict[str, Any]]:
+        """Extrai o perfil sintático-semântico de cada chamada expect()/expect.poll()."""
+        profile: list[Dict[str, Any]] = []
+        for match in re.finditer(r"""\bexpect(?:\.poll)?\s*\(""", code):
+            open_idx = match.end() - 1
+            _, after_expect = self._scan_balanced_parens(code, open_idx)
+            tail = code[after_expect:]
+            mod_match = re.match(
+                r"""((?:\s*\.\s*(?:not|resolves|rejects)\b)*)\s*\.\s*([a-zA-Z_]\w*)\s*\(""",
+                tail
+            )
+            if not mod_match:
+                profile.append({
+                    "matcher": "unknown",
+                    "negated": False,
+                    "weight": 2,
+                    "arg": ""
+                })
+                continue
+
+            modifiers = mod_match.group(1) or ""
+            matcher_name = mod_match.group(2)
+            matcher_open = after_expect + mod_match.end() - 1
+            matcher_arg, _ = self._scan_balanced_parens(code, matcher_open)
+            negated = bool(re.search(r"""\bnot\b""", modifiers))
+            weight = self.MATCHER_STRENGTH_WEIGHTS.get(matcher_name, 2)
+            # Bônus de polaridade negativa explícita preserva semântica de proibição
+            if negated:
+                weight += 1
+
+            profile.append({
+                "matcher": matcher_name,
+                "negated": negated,
+                "weight": weight,
+                "arg": matcher_arg.strip()
+            })
+        return profile
+
+    def compute_assertion_strength(self, code: str, original_code: Optional[str] = None) -> Dict[str, Any]:
+        """
+        Calcula o índice ASP (Assertion Strength Preservation) comparando o código curado
+        com o original para evitar enfraquecimento silencioso de matchers (Lee, 2026).
+        """
+        healed_profile = self._extract_assertion_profile(code)
+        if not original_code:
+            total_w = sum(item["weight"] for item in healed_profile)
+            return {
+                "orig_assertions": 0,
+                "healed_assertions": len(healed_profile),
+                "orig_strength": 0,
+                "healed_strength": total_w,
+                "asp_score": 1.0,
+                "passed": True,
+                "reason": ""
+            }
+
+        orig_profile = self._extract_assertion_profile(original_code)
+        orig_strength = sum(item["weight"] for item in orig_profile)
+        healed_strength = sum(item["weight"] for item in healed_profile)
+        asp_score = (healed_strength / orig_strength) if orig_strength > 0 else 1.0
+
+        # Verifica perda de polaridade (.not removido)
+        orig_negated = sum(1 for item in orig_profile if item["negated"])
+        healed_negated = sum(1 for item in healed_profile if item["negated"])
+        if healed_negated < orig_negated:
+            return {
+                "orig_assertions": len(orig_profile),
+                "healed_assertions": len(healed_profile),
+                "orig_strength": orig_strength,
+                "healed_strength": healed_strength,
+                "asp_score": round(asp_score, 4),
+                "passed": False,
+                "reason": (
+                    f"Enfraquecimento semântico detectado (B7): modificador de negação '.not' "
+                    f"suprimido ({orig_negated} -> {healed_negated})."
+                )
+            }
+
+        # Verifica esvaziamento de argumentos literais em matchers de conteúdo/URL
+        empty_arg_violations = [
+            item["matcher"]
+            for item in healed_profile
+            if item["matcher"] in self.STRONG_ARGUMENT_MATCHERS
+            and item["arg"] in ("''", '""', "``", "/.*/", "/.*/i", "/.*/g")
+        ]
+        orig_empty_arg_count = sum(
+            1 for item in orig_profile
+            if item["matcher"] in self.STRONG_ARGUMENT_MATCHERS
+            and item["arg"] in ("''", '""', "``", "/.*/", "/.*/i", "/.*/g")
+        )
+        if len(empty_arg_violations) > orig_empty_arg_count:
+            return {
+                "orig_assertions": len(orig_profile),
+                "healed_assertions": len(healed_profile),
+                "orig_strength": orig_strength,
+                "healed_strength": healed_strength,
+                "asp_score": round(asp_score, 4),
+                "passed": False,
+                "reason": (
+                    f"Enfraquecimento semântico detectado (B7): expectativa literal esvaziada ou "
+                    f"relaxada para wildcard em '{empty_arg_violations[0]}'."
+                )
+            }
+
+        if orig_strength > 0 and healed_strength < orig_strength:
+            return {
+                "orig_assertions": len(orig_profile),
+                "healed_assertions": len(healed_profile),
+                "orig_strength": orig_strength,
+                "healed_strength": healed_strength,
+                "asp_score": round(asp_score, 4),
+                "passed": False,
+                "reason": (
+                    f"Enfraquecimento de força de asserção detectado (B7): pontuação semântica "
+                    f"reduzida de {orig_strength} para {healed_strength} (ASP = {asp_score:.2f} < 1.00)."
+                )
+            }
+
+        return {
+            "orig_assertions": len(orig_profile),
+            "healed_assertions": len(healed_profile),
+            "orig_strength": orig_strength,
+            "healed_strength": healed_strength,
+            "asp_score": round(asp_score, 4),
+            "passed": True,
+            "reason": ""
+        }
 
     def _extract_test_titles(self, code: str) -> list[str]:
         """Extrai os títulos de todos os testes declarados (test('...', ...) ou it('...', ...))."""
@@ -202,5 +400,10 @@ class VerifierAgent(BaseAgent):
         healed_mock_bodies = len(re.findall(r"""route\.fulfill\s*\(\s*\{[^}]*?(?:body|json)""", code, re.DOTALL))
         if orig_mock_bodies > 0 and healed_mock_bodies < orig_mock_bodies:
             return False, "Mutilação de mock detectada: corpos de resposta mockados (route.fulfill) foram removidos ou esvaziados."
+
+        # 7. Guardrail de Preservação de Força de Asserção (ASP >= 1.00 - Lee, 2026)
+        asp_result = self.compute_assertion_strength(code, original_code=original_code)
+        if not asp_result["passed"]:
+            return False, asp_result["reason"]
 
         return True, ""
