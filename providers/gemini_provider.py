@@ -101,5 +101,40 @@ class GeminiLLMProvider(BaseLLMProvider):
             last_error = f"Setup google.generativeai falhou: {str(e)}"
             print(f"⚠️ [GeminiLLMProvider] {last_error}", file=sys.stderr)
 
+        # Tentativa 3: Chamada direta via HTTP REST (biblioteca padrão urllib, sem dependência de SDK)
+        import urllib.request
+        import json
+
+        rest_models = [m if m.startswith("models/") else f"models/{m}" for m in models_to_try]
+        for m in rest_models:
+            endpoint = f"https://generativelanguage.googleapis.com/v1beta/{m}:generateContent?key={self.api_key}"
+            payload_dict = {
+                "contents": [{"parts": [{"text": user_prompt}]}],
+                "generationConfig": {
+                    "temperature": temperature,
+                    "maxOutputTokens": max_tokens
+                }
+            }
+            if system_prompt:
+                payload_dict["systemInstruction"] = {
+                    "parts": [{"text": system_prompt}]
+                }
+            req = urllib.request.Request(
+                endpoint,
+                data=json.dumps(payload_dict).encode("utf-8"),
+                headers={"Content-Type": "application/json"}
+            )
+            try:
+                with urllib.request.urlopen(req, timeout=30) as resp:
+                    resp_json = json.loads(resp.read().decode("utf-8"))
+                    candidates = resp_json.get("candidates", [])
+                    if candidates and "content" in candidates[0]:
+                        parts = candidates[0]["content"].get("parts", [])
+                        if parts and "text" in parts[0]:
+                            return parts[0]["text"]
+            except Exception as e:
+                last_error = f"HTTP REST com '{m}' falhou: {str(e)}"
+                print(f"⚠️ [GeminiLLMProvider] {last_error}", file=sys.stderr)
+
         print(f"❌ [GeminiLLMProvider] Todas as tentativas falharam. Erro: {last_error}", file=sys.stderr)
         return self._fallback_response(system_prompt, user_prompt, last_error or "Erro ao invocar Gemini API")

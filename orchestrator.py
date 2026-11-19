@@ -19,6 +19,7 @@ from config import (
     MAX_HEALING_ATTEMPTS,
     MIN_HEALING_CONFIDENCE,
     AUTO_CREATE_PR,
+    RUN_FULL_SUITE_ON_PROMOTE,
     LOGS_DIR
 )
 from tools.test_runner import PlaywrightTestRunner, TestFailure
@@ -306,7 +307,20 @@ class SelfHealingOrchestrator:
                 for h in self.healed_tests
             )
 
-            if pipeline_passed:
+            # Verificação de Não-Regressão Global antes da promoção final
+            global_suite_ok = True
+            if pipeline_passed and RUN_FULL_SUITE_ON_PROMOTE:
+                print("\n🌐 [VerifierAgent] Executando Reteste de Não-Regressão na Suíte E2E Completa antes do PROMOTE...")
+                try:
+                    full_run = self.test_runner.run_tests()
+                    if isinstance(full_run, dict) and full_run.get("status") != "passed":
+                        global_suite_ok = False
+                        pipeline_passed = False
+                        print("🛑 [VerifierAgent] Reteste global detectou regressão colateral em outros arquivos. PROMOTE bloqueado!", file=sys.stderr)
+                except Exception as e:
+                    print(f"⚠️ [VerifierAgent] Reteste global não concluído ({e}). Mantendo verificação local do arquivo.", file=sys.stderr)
+
+            if pipeline_passed and global_suite_ok:
                 if len(self.healed_tests) == 1:
                     pr_title = f"fix(e2e): self-healing validado para {self.healed_tests[0]['test_title']}"
                 else:

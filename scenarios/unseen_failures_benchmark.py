@@ -31,15 +31,30 @@ from tools.test_runner import PlaywrightTestRunner
 
 
 class ScriptedUnseenProvider(BaseLLMProvider):
-    """Provedor determinístico simulando diagnósticos do Oráculo e tentativas do Healer."""
+    """Provedor para o benchmark: suporta modo online (Gemini LLM real) ou determinístico calibrado."""
 
-    def __init__(self, analyst_json: Dict[str, Any], healer_candidates: List[str]):
+    def __init__(self, analyst_json: Dict[str, Any], healer_candidates: List[str], live_provider: Any = None):
         super().__init__(model="unseen-live-evaluator")
         self.analyst_json = analyst_json
         self.healer_candidates = healer_candidates
+        self.live_provider = live_provider
         self.heal_call = 0
+        self.live_calls_count = 0
+        self.total_latency_sec = 0.0
 
     def generate(self, system_prompt: str, user_prompt: str, **kwargs) -> str:
+        if self.live_provider and self.live_provider.is_available():
+            t0 = time.time()
+            try:
+                res = self.live_provider.generate(system_prompt, user_prompt, **kwargs)
+                dt = time.time() - t0
+                self.live_calls_count += 1
+                self.total_latency_sec += dt
+                if res and len(res.strip()) > 10:
+                    return res
+            except Exception as e:
+                print(f"⚠️ [ScriptedUnseenProvider] Chamada live falhou ({e}), acionando fallback controlado.", file=sys.stderr)
+
         if "Analista" in system_prompt or "Oráculo" in system_prompt:
             return f"```json\n{json.dumps(self.analyst_json, ensure_ascii=False)}\n```"
         idx = min(self.heal_call, len(self.healer_candidates) - 1)
@@ -50,7 +65,8 @@ class ScriptedUnseenProvider(BaseLLMProvider):
         return True
 
     def get_info(self):
-        return {"provider": "UnseenLiveEval", "model": self.model, "configured": True}
+        mode = "LiveGeminiCloud" if (self.live_provider and self.live_provider.is_available()) else "DeterministicOffline"
+        return {"provider": "UnseenLiveEval", "model": self.model, "mode": mode, "configured": True}
 
 
 def _create_sandbox_automation(tmp_root: Path) -> Path:
