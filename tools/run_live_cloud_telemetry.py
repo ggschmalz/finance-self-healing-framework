@@ -2,7 +2,13 @@ import sys, os, time, json
 sys.path.append(r"C:\Users\guilh\OneDrive\Documentos\TCC\finance-self-healing-framework")
 from providers.gemini_provider import GeminiLLMProvider
 
-os.environ["GEMINI_API_KEY"] = "AQ.Ab8RN6IM20zEzPYK3_KDShtXaUiNGMeOfgkYtTHo4Qq550SHjQ"
+try:
+    from dotenv import load_dotenv
+    load_dotenv()
+except ImportError:
+    pass
+if not os.environ.get("GEMINI_API_KEY"):
+    sys.exit("Defina GEMINI_API_KEY no ambiente ou no arquivo .env (não versionado).")
 p = GeminiLLMProvider()
 
 scenarios = [
