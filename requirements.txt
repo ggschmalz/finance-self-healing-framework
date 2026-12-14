@@ -1,5 +1,5 @@
 # Core AI SDKs (Agnostic Support: Gemini, OpenAI, Claude, Copilot/GitHub Models)
-google-genai>=3.0.0
-openai>=3.48.0
-anthropic>=2.7.0
+google-genai>=3.9.0
+openai>=3.66.0
+anthropic>=2.20.0
 requests>=2.34.2
